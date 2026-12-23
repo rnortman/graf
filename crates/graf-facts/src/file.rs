@@ -115,7 +115,8 @@ pub struct Applied {
     pub place: Place,
     /// The list as it is now.
     pub facts: Facts,
-    /// One for each ID the batch touched, in batch order.
+    /// What the batch did, in batch order. An item that was both replaced and
+    /// marked as used has two entries.
     pub changes: Vec<Change>,
 }
 
@@ -414,7 +415,7 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use tempfile::TempDir;
 
-    const LIST: &str = "// Next ID: 3\n1 20260101 a\n2 20260101 20260201 b\n";
+    const LIST: &str = "// facts v1. Next ID: 3\n1 20260101 a\n2 20260101 20260201 b\n";
 
     fn today() -> NaiveDate {
         parse_date("20261222").unwrap()
@@ -483,7 +484,10 @@ mod tests {
 
     #[test]
     fn renumbers_in_place() {
-        let (_dir, path) = file("a.facts", "// Next ID: 9\n8 20260101 a\n4 20260101 b\n");
+        let (_dir, path) = file(
+            "a.facts",
+            "// facts v1. Next ID: 9\n8 20260101 a\n4 20260101 b\n",
+        );
         let facts = renumber(&path, None).unwrap();
         assert_eq!(facts.next_id(), 3);
         assert_eq!(read(&path, None).unwrap(), facts);
@@ -523,8 +527,8 @@ mod tests {
         let (dir, path) = file("a.facts", LIST);
         let before = fs::metadata(&path).unwrap();
         assert_eq!(
-            message(apply(&path, None, "+ c\n! 2\nx\n", today())),
-            "line 2: item 2 expired 20260201 and today is 20261222; use \"= 2 EXPIRY\", or 00000000 to remove the expiry\n\
+            message(apply(&path, None, "+ c\n! 9\nx\n", today())),
+            "line 2: no item 9\n\
              line 3: not an edit: \"x\"; more lines of text start with a space"
         );
         let after = fs::metadata(&path).unwrap();
@@ -540,7 +544,7 @@ mod tests {
         assert_eq!(
             message(apply(&path, None, "x\n", today())),
             "file line 4: not an item: \"# House\"\n\
-             file line 5: no opening comment, so the next ID is unknown; add a first line \"// Next ID: N\", with N above every ID ever used"
+             file line 5: no opening comment, so the next ID is unknown; add a first line \"// facts v1. Next ID: N\", with N above every ID ever used"
         );
     }
 
@@ -549,13 +553,13 @@ mod tests {
         let cases: [(&str, &[u8], &str); 4] = [
             (
                 "a.facts",
-                b"// Next ID: 1\n\xff\n",
+                b"// facts v1. Next ID: 1\n\xff\n",
                 "file line 2: not valid UTF-8",
             ),
             ("a.md", b"\xff", "file line 1: not valid UTF-8"),
             (
                 "a.facts",
-                b"\xef\xbb\xbf// Next ID: 1\n",
+                b"\xef\xbb\xbf// facts v1. Next ID: 1\n",
                 "file line 1: byte-order mark; save the file as UTF-8 without one",
             ),
             (

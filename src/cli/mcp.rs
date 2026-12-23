@@ -1239,7 +1239,7 @@ impl Tool for FactsCheckTool {
                 },
                 "target": {
                     "type": "integer",
-                    "description": "Compare each list's size with this many tokens"
+                    "description": "Compare each list's size with this many characters"
                 }
             },
             "required": ["file", "today"]

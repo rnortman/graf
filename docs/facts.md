@@ -11,7 +11,7 @@ It works on any file. The file does not have to be in a graf repo.
 ## Format
 
 ```
-// Next ID: 46
+// facts v1. Next ID: 46
 12 20261222 Garage door fixed on Dec 20.
  - it was the capacitor
  - spare is in the garage cabinet
@@ -20,19 +20,22 @@ It works on any file. The file does not have to be in a graf repo.
 ```
 
 - **Item:** `ID DATE TEXT` or `ID DATE EXPIRY TEXT`, separated by single spaces.
-- **Date:** when the item was last written or confirmed true, as `YYYYMMDD`.
-  Dates that belong to the fact itself go in the text.
-- **Expiry:** optional. The item is good through that day and needs a review
-  after it. Nothing is deleted automatically.
+- **Date:** when the item was last used, as `YYYYMMDD`: the day it was added, or
+  the last day someone relied on it and said so with `!`. Rewording an item does
+  not change it. Items that have gone unused for long are the first candidates
+  for shortening or deleting. Dates that belong to the fact itself go in the
+  text, also the day on which it was true, if that matters.
+- **Expiry:** optional, and any real date. The item is good through that day and
+  needs a review after it. Nothing is deleted automatically.
 - **Text:** cannot start with an 8-digit number, which would read as an expiry.
 - **More lines of text** start with one space, which is not part of the text.
   Further indentation is.
 - **Blank lines** belong to an item if more of its text follows. Others are
   dropped at the next edit.
-- **Opening comment:** the first line starts with `//` and contains
-  `Next ID: N`. The tool writes it, and adds an explanation of the format for
-  readers who have never seen one. An ID is not used again after its item is
-  deleted.
+- **Opening comment:** the first line starts with `// facts v1.` and contains
+  `Next ID: N`. `v1` is the version of the format. The tool writes the line, and
+  adds an explanation of the format for readers who have never seen one. An ID
+  is not used again after its item is deleted.
 - Order means nothing. There are no headings; use several lists for categories.
 - Any other line is an error, and so is a carriage return.
 
@@ -72,12 +75,14 @@ markdown file. The tool never creates either, so a mistyped path fails.
 = ID TEXT            replace the text; the expiry stays
 = ID EXPIRY          replace the expiry; the text stays
 = ID EXPIRY TEXT     replace both
-! ID...              still true: set date to today (+ and = already do)
+! ID...              used in this session: set the last-used date to today
 - ID...              delete
 
 More lines of TEXT each start with one space, which is not part of the text.
 EXPIRY is YYYYMMDD, the last day the item holds; 00000000 removes it.
-An item's first date is when it was last confirmed, not an expiry.
+An item's first date is its last-used date, not an expiry: + sets it, = leaves it.
+If it matters when a fact was true, say so in its text.
+An ID can be in a ! line and also in one = or - line.
 IDs and "Next ID" are kept by the tool.
 ```
 
@@ -96,20 +101,22 @@ EOF
 ```
 +46 expires 20270115, 1 line: Wifi for guests is on the fridge
 =12 text now 2 lines: Garage door fixed on Dec 20....
-!31 date now 20261223: Deck rebuild: on hold until spring → kb/deck.md
+!31 used 20261223: Deck rebuild: on hold until spring → kb/deck.md
 -45 deleted: Dishwasher leaks on the long cycle
-file now has 3 items, about 149 tokens
+file now has 3 items, 179 characters
 ```
 
 - Quote the heredoc's `'EOF'`, so that the shell leaves `$` and backticks alone.
 - `=` with text replaces all of the item's text.
-- An item can be named once per batch.
-- An expired item cannot just be confirmed. Give it a new expiry, or remove the
-  old one: `= 45 20270331`, `= 45 00000000`.
+- A batch can have one `=` or `-` for each item, and `!` beside it. An item that
+  is both marked and deleted is deleted.
+- An expiry can be any real date. If it is today or past, the report says so:
+  `expires today (20261223)`, `now expired 20260612`. If you did not mean to set
+  one, `= 45 00000000` removes it.
 - **`--today`** is the user's local date. Without it, the date comes from the
   machine's clock and `GRAF_USER_TZ`, and the output says which date was
-  assumed. Agents should pass it, because a server's time zone can be wrong for
-  the user.
+  assumed if an edit or its report depends on it. Agents should pass it, because
+  a server's time zone can be wrong for the user.
 
 Simultaneous `graf facts` edits wait for each other. Nothing else takes part in
 this: if an editor, `graf fix`, or a graf command that changes a task rewrites
@@ -124,8 +131,8 @@ content; a symlink is followed and stays. A write-protected file is refused.
 
 | Command | Description |
 |---------|-------------|
-| `graf facts list FILE` | Print the items. `--older-than DAYS`, `--expired` and `--expires-within DAYS` filter them; `--json` prints an array with ISO dates |
-| `graf facts check FILE` | Validate every list in the file, and print sizes and expired items. `--target TOKENS` compares each size with a target |
+| `graf facts list FILE` | Print the items. `--unused-for DAYS`, `--expired` and `--expires-within DAYS` filter them; `--json` prints an array with ISO dates |
+| `graf facts check FILE` | Validate every list in the file, and print sizes and expired items. `--target CHARS` compares each size with a target |
 | `graf facts renumber FILE` | Give the items new IDs from 1 |
 
 All take `--block NAME`, and all but `renumber` take `--today`. Output is text
@@ -170,5 +177,10 @@ changed nothing.
   says.
 - **A leftover `.graf-facts-…` file:** an edit was interrupted, and the list is
   as it was before. Delete the file; it is a copy of the whole edited file.
-- **No opening comment:** add a first line `// Next ID: N`, with N above every
-  ID ever used, deleted ones included.
+- **No opening comment:** add a first line `// facts v1. Next ID: N`, with N
+  above every ID ever used, deleted ones included.
+- **An opening comment without a version:** make it start with `// facts v1.`,
+  and keep its `Next ID: N`. The first date of each item then counts as the date
+  it was last used.
+- **A list in a newer version,** such as `// facts v2.`: leave the list as it is,
+  and update graf.

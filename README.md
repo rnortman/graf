@@ -124,7 +124,7 @@ Document body here.
 | `graf manifest list` | List all manifest entries |
 | `graf manifest check` | Validate the manifest against repo configs |
 | `graf facts apply <file>` | Edit a [facts list](docs/facts.md) with a batch of edits from stdin |
-| `graf facts list <file>` | Print a facts list, optionally filtered by age or expiry |
+| `graf facts list <file>` | Print a facts list, optionally filtered by last use or expiry |
 | `graf facts check <file>` | Validate facts lists; report size and expired items |
 | `graf facts renumber <file>` | Give a facts list's items new IDs from 1 |
 | `graf reindex` | Rebuild the SQLite cache from scratch |

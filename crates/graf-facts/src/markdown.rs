@@ -406,7 +406,7 @@ fn frontmatter_len(text: &str) -> usize {
 mod tests {
     use super::*;
 
-    const ITEMS: &str = "// Next ID: 3\n1 20260101 a\n2 20260101 b\n";
+    const ITEMS: &str = "// facts v1. Next ID: 3\n1 20260101 a\n2 20260101 b\n";
 
     fn facts(text: &str) -> Facts {
         Facts::parse(text).unwrap()
@@ -555,7 +555,7 @@ mod tests {
                 "block name \"ho.use\" can have only letters, digits, - and _",
             ),
             (
-                "```facts bad\r\n// Next ID: 1\r\n```\r\n",
+                "```facts bad\r\n// facts v1. Next ID: 1\r\n```\r\n",
                 "bad",
                 "carriage return; end lines with a plain newline",
             ),
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn errors_in_the_list_are_counted_from_the_top_of_the_document() {
-        let text = "Title\n\n```facts a.b\n// Next ID: 3\n1 20260101 a\n# House\n```\n";
+        let text = "Title\n\n```facts a.b\n// facts v1. Next ID: 3\n1 20260101 a\n# House\n```\n";
         assert_eq!(
             faults(text, None),
             [
@@ -621,11 +621,32 @@ mod tests {
     }
 
     #[test]
+    fn the_version_of_a_list_in_a_block_is_checked() {
+        let faults = |body: &str| faults(&format!("Title\n\n```facts\n{body}```\n"), None);
+        assert_eq!(
+            faults("// facts v2. Next ID: 3\n# House\n1 x\n"),
+            [
+                "line 4: the list is in facts format v2, and this program reads only v1; leave the list as it is and update the program"
+            ]
+        );
+        assert_eq!(
+            faults("// Items. Next ID: 3\n1 20260101 a\n"),
+            ["line 4: the opening comment must start with \"// facts v1.\""]
+        );
+        assert_eq!(
+            faults("1 20260101 a\n"),
+            [
+                "line 4: no opening comment, so the next ID is unknown; add a first line \"// facts v1. Next ID: N\", with N above every ID ever used"
+            ]
+        );
+    }
+
+    #[test]
     fn everything_outside_the_block_is_kept() {
         let before = "---\r\ntldr: x\r\n---\r\nMixed\r\nendings \n\n";
         let after = "\r\n\r\n\t* odd   markdown\n<b>\n```facts other\nbroken";
         let text = format!("{before}```  facts  house  \n{ITEMS}  `````  {after}");
-        let new = facts("// Next ID: 9\n8 20260101 c\n");
+        let new = facts("// facts v1. Next ID: 9\n8 20260101 c\n");
         assert_eq!(
             replaced(&text, Some("house"), &new),
             format!(
@@ -637,7 +658,7 @@ mod tests {
 
     #[test]
     fn fences_grow_past_the_longest_run_in_the_list() {
-        let with = |line: &str| facts(&format!("// Next ID: 2\n1 20260101 a\n {line}\n"));
+        let with = |line: &str| facts(&format!("// facts v1. Next ID: 2\n1 20260101 a\n {line}\n"));
         let cases = [
             ("```", "```", "```sh", "````", "````"),
             ("```", "```", "   `````", "``````", "``````"),

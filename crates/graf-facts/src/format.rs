@@ -5,8 +5,12 @@ use std::fmt;
 
 use chrono::NaiveDate;
 
-/// First line of every list. `{next_id}` stands for the ID counter.
-const OPENING_COMMENT: &str = "// Each item: ID, as-of date (YYYYMMDD, last written or confirmed true), optional expiry date (good through that day, then review), text. Lines starting with a space continue the item above. Order means nothing. Next ID: {next_id}. Edit with `graf facts apply` (see `graf facts --help`).";
+/// The only format version that this crate reads and writes.
+const VERSION: &str = "1";
+
+/// First line of every list. `{version}` stands for [`VERSION`] and `{next_id}`
+/// for the ID counter.
+const OPENING_COMMENT: &str = "// facts v{version}. Each item: ID, last-used date (YYYYMMDD), optional expiry date (good through that day, then review), text. Lines starting with a space continue the item above. Order means nothing. Next ID: {next_id}. Edit with `graf facts apply` (see `graf facts --help`).";
 
 const NEXT_ID_LABEL: &str = "Next ID:";
 
@@ -14,9 +18,10 @@ const NEXT_ID_LABEL: &str = "Next ID:";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub id: u32,
-    /// When the item was last written or confirmed true.
-    pub date: NaiveDate,
-    /// Last day on which the item is still good.
+    /// The day someone last relied on the item.
+    pub last_used: NaiveDate,
+    /// Last day on which the item is still good. Can be any date, also one
+    /// before `last_used`.
     pub expiry: Option<NaiveDate>,
     /// Lines joined by `\n`, without the leading space of continuation lines.
     pub text: String,
@@ -32,7 +37,7 @@ impl Item {
 /// The item as it is written in a list, without a final newline.
 impl fmt::Display for Item {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {} ", self.id, format_date(self.date))?;
+        write!(f, "{} {} ", self.id, format_date(self.last_used))?;
         if let Some(expiry) = self.expiry {
             write!(f, "{} ", format_date(expiry))?;
         }
@@ -81,8 +86,8 @@ impl fmt::Display for LineError {
 
 impl std::error::Error for LineError {}
 
-/// A valid list. IDs are unique and below `next_id`, no item expires before
-/// its own date, and every text can be written and read back unchanged.
+/// A valid list. IDs are unique and below `next_id`, and every text can be
+/// written and read back unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     pub(crate) next_id: u32,
@@ -100,8 +105,12 @@ impl Default for Facts {
 
 impl Facts {
     /// Parses a list, reporting every faulty line. Text without a single
-    /// non-blank line is an empty list.
+    /// non-blank line is an empty list. A list in another format version gives
+    /// one error only, since the rules for its lines are unknown.
     pub fn parse(text: &str) -> Result<Facts, Vec<LineError>> {
+        if let Some(error) = find_other_version(text) {
+            return Err(vec![error]);
+        }
         if let Some(error) = find_carriage_return(text) {
             return Err(vec![error]);
         }
@@ -115,7 +124,9 @@ impl Facts {
 
     /// The list as text, opening comment included.
     pub fn render(&self) -> String {
-        let mut out = OPENING_COMMENT.replace("{next_id}", &self.next_id.to_string());
+        let mut out = OPENING_COMMENT
+            .replace("{version}", VERSION)
+            .replace("{next_id}", &self.next_id.to_string());
         out.push('\n');
         for item in &self.items {
             out.push_str(&format!("{item}\n"));
@@ -133,9 +144,13 @@ impl Facts {
         self.next_id
     }
 
-    /// Estimated model tokens for the rendered list, at 3.1 characters each.
-    pub fn approx_tokens(&self) -> usize {
-        (self.render().chars().count() * 10).div_ceil(31)
+    /// Characters of the items as written, newlines included, without the
+    /// opening comment.
+    pub fn chars(&self) -> usize {
+        self.items
+            .iter()
+            .map(|item| item.to_string().chars().count() + 1)
+            .sum()
     }
 }
 
@@ -153,7 +168,7 @@ enum Above {
 #[derive(Default)]
 struct Parser {
     /// Line number and counter of the opening comment. The counter is `None`
-    /// when the comment is faulty.
+    /// when it is missing or invalid.
     comment: Option<(usize, Option<u32>)>,
     seen_content: bool,
     first_item_line: Option<usize>,
@@ -190,6 +205,12 @@ impl Parser {
         if self.seen_content {
             self.fault(number, "only the first line can be a // comment");
             return;
+        }
+        if parse_version(line).is_none() {
+            self.errors.push(LineError::at(
+                number,
+                format!("the opening comment must start with \"// facts v{VERSION}.\""),
+            ));
         }
         let next_id = parse_next_id(line);
         self.comment = Some((number, next_id));
@@ -254,8 +275,10 @@ impl Parser {
             (None, Some(line)) => {
                 self.errors.push(LineError::at(
                     line,
-                    "no opening comment, so the next ID is unknown; add a first line \
-                     \"// Next ID: N\", with N above every ID ever used",
+                    format!(
+                        "no opening comment, so the next ID is unknown; add a first line \
+                         \"// facts v{VERSION}. Next ID: N\", with N above every ID ever used"
+                    ),
                 ));
                 1
             }
@@ -286,7 +309,7 @@ fn parse_item_line(line: &str) -> Result<Item, String> {
     })?;
 
     let (date_token, rest) = split_token(rest);
-    let date = parse_date(date_token).ok_or_else(|| {
+    let last_used = parse_date(date_token).ok_or_else(|| {
         format!(
             "expected the item's date as YYYYMMDD after the ID, got \"{}\"",
             excerpt(date_token)
@@ -296,11 +319,6 @@ fn parse_item_line(line: &str) -> Result<Item, String> {
     let (token, after) = split_token(rest);
     let (expiry, text) = if is_eight_digits(token) {
         let expiry = parse_date(token).ok_or_else(|| format!("{token} is not a date"))?;
-        if expiry < date {
-            return Err(format!(
-                "expiry {token} is before the item's date {date_token}"
-            ));
-        }
         (Some(expiry), after)
     } else {
         (None, rest)
@@ -315,10 +333,37 @@ fn parse_item_line(line: &str) -> Result<Item, String> {
     check_text_start(text)?;
     Ok(Item {
         id,
-        date,
+        last_used,
         expiry,
         text: text.to_string(),
     })
+}
+
+fn find_other_version(text: &str) -> Option<LineError> {
+    let (number, first) =
+        numbered_lines(text).find(|(_, line)| !matches!(Line::classify(line), Line::Blank))?;
+    let version = parse_version(first).filter(|version| *version != VERSION)?;
+    Some(LineError::at(
+        number,
+        format!(
+            "the list is in facts format v{version}, and this program reads only v{VERSION}; \
+             leave the list as it is and update the program"
+        ),
+    ))
+}
+
+/// The number in `// facts vN` or `// facts vN.` at the start of an opening
+/// comment. It stays text, so that it can have any size.
+fn parse_version(comment: &str) -> Option<&str> {
+    let after = comment.strip_prefix("// facts v")?;
+    let word = after.split_whitespace().next()?;
+    if !after.starts_with(word) {
+        return None;
+    }
+    let number = word.strip_suffix('.').unwrap_or(word);
+    let valid = number.starts_with(|c: char| matches!(c, '1'..='9'))
+        && number.bytes().all(|b| b.is_ascii_digit());
+    valid.then_some(number)
 }
 
 fn parse_next_id(comment: &str) -> Option<u32> {
@@ -472,7 +517,7 @@ mod tests {
 
     /// A list with the given counter and body, under a minimal comment.
     fn list(next_id: u32, body: &str) -> String {
-        format!("// Next ID: {next_id}\n{body}")
+        format!("// facts v1. Next ID: {next_id}\n{body}")
     }
 
     fn parse_errors(text: &str) -> Vec<String> {
@@ -501,13 +546,13 @@ mod tests {
             [
                 Item {
                     id: 12,
-                    date: day("20261222"),
+                    last_used: day("20261222"),
                     expiry: None,
                     text: "Garage door fixed on Dec 20.\n- it was the capacitor".to_string(),
                 },
                 Item {
                     id: 45,
-                    date: day("20261222"),
+                    last_used: day("20261222"),
                     expiry: Some(day("20270131")),
                     text: "Dishwasher leaks".to_string(),
                 },
@@ -520,7 +565,7 @@ mod tests {
         let facts = Facts::parse(&list(46, "")).unwrap();
         assert_eq!(
             facts.render(),
-            "// Each item: ID, as-of date (YYYYMMDD, last written or confirmed true), optional expiry date (good through that day, then review), text. Lines starting with a space continue the item above. Order means nothing. Next ID: 46. Edit with `graf facts apply` (see `graf facts --help`).\n"
+            "// facts v1. Each item: ID, last-used date (YYYYMMDD), optional expiry date (good through that day, then review), text. Lines starting with a space continue the item above. Order means nothing. Next ID: 46. Edit with `graf facts apply` (see `graf facts --help`).\n"
         );
         assert_eq!(Facts::parse(&facts.render()).unwrap(), facts);
     }
@@ -538,9 +583,10 @@ mod tests {
 
     #[test]
     fn blank_lines_are_kept_only_inside_an_item() {
-        let facts =
-            Facts::parse("\n \n// Next ID: 3\n\n1 20260101 a\n \n\n b\n\n \n2 20260101 c\n\n")
-                .unwrap();
+        let facts = Facts::parse(
+            "\n \n// facts v1. Next ID: 3\n\n1 20260101 a\n \n\n b\n\n \n2 20260101 c\n\n",
+        )
+        .unwrap();
         assert_eq!(
             rendered_body(&facts),
             "1 20260101 a\n\n\n b\n2 20260101 c\n"
@@ -553,7 +599,7 @@ mod tests {
             assert_eq!(Facts::parse(text).unwrap(), Facts::default(), "{text:?}");
         }
         assert_eq!(Facts::default().next_id(), 1);
-        let used = Facts::parse("// Next ID: 7").unwrap();
+        let used = Facts::parse("// facts v1. Next ID: 7").unwrap();
         assert_eq!((used.next_id(), used.items().len()), (7, 0));
     }
 
@@ -568,7 +614,7 @@ mod tests {
         assert_eq!(
             parse_errors("\n1 20260101 a\n2 20260101 b\n"),
             [
-                "line 2: no opening comment, so the next ID is unknown; add a first line \"// Next ID: N\", with N above every ID ever used"
+                "line 2: no opening comment, so the next ID is unknown; add a first line \"// facts v1. Next ID: N\", with N above every ID ever used"
             ]
         );
     }
@@ -577,14 +623,14 @@ mod tests {
     fn the_opening_comment_needs_one_valid_counter() {
         let message = "line 1: the opening comment must contain \"Next ID: N\" exactly once";
         for comment in [
-            "// facts",
-            "// Next ID: ",
-            "// Next ID: x",
-            "// Next ID:5",
-            "// Next ID: 0",
-            "// Next ID: 05",
-            "// Next ID: 4294967296",
-            "// Next ID: 5. Next ID: 6",
+            "// facts v1.",
+            "// facts v1. Next ID: ",
+            "// facts v1. Next ID: x",
+            "// facts v1. Next ID:5",
+            "// facts v1. Next ID: 0",
+            "// facts v1. Next ID: 05",
+            "// facts v1. Next ID: 4294967296",
+            "// facts v1. Next ID: 5. Next ID: 6",
         ] {
             assert_eq!(
                 parse_errors(&format!("{comment}\n1 20260101 a\n")),
@@ -625,10 +671,6 @@ mod tests {
             ),
             ("1 20260101 20270231 a", "20270231 is not a date".into()),
             ("1 20260101 00000000 a", "00000000 is not a date".into()),
-            (
-                "1 20260102 20260101 a",
-                "expiry 20260101 is before the item's date 20260102".into(),
-            ),
             ("1 20260101", "no text".into()),
             ("1 20260101 ", "no text".into()),
             ("1 20260101 20270101", "no text".into()),
@@ -647,7 +689,7 @@ mod tests {
             ("# House", "not an item: \"# House\"".into()),
             ("- a", "not an item: \"- a\"".into()),
             (
-                "// Next ID: 4",
+                "// facts v1. Next ID: 4",
                 "only the first line can be a // comment".into(),
             ),
         ];
@@ -679,7 +721,7 @@ mod tests {
     #[test]
     fn crlf_gives_one_error() {
         assert_eq!(
-            parse_errors("// Next ID: 3\n1 20260101 a\r\n2 20260101 b\r\n"),
+            parse_errors("// facts v1. Next ID: 3\n1 20260101 a\r\n2 20260101 b\r\n"),
             ["line 2: carriage return; end lines with a plain newline"]
         );
     }
@@ -701,12 +743,78 @@ mod tests {
     }
 
     #[test]
-    fn token_estimate_counts_characters_of_the_whole_list() {
-        let empty = Facts::default().render().chars().count();
-        let text = "é".repeat(310);
-        let facts = Facts::parse(&list(2, &format!("1 20260101 {text}\n"))).unwrap();
-        // The item adds its text, "1 20260101 " and a newline.
-        let expected = (empty + 310 + 12) as f64 / 3.1;
-        assert!((facts.approx_tokens() as f64 - expected).abs() < 1.0);
+    fn the_size_is_the_characters_of_the_items_lines() {
+        assert_eq!(Facts::default().chars(), 0);
+        assert_eq!(Facts::parse(&list(7, "")).unwrap().chars(), 0);
+        let body = "1 20260101 ééé → x\n\n  - ü\n2 20260101 20270101 b\n";
+        let facts = Facts::parse(&list(3, body)).unwrap();
+        assert_eq!(facts.chars(), body.chars().count());
+        assert_ne!(facts.chars(), body.len());
+    }
+
+    #[test]
+    fn a_list_in_another_version_gives_one_error() {
+        for (comment, version) in [
+            ("// facts v2. Next ID: 3", "2"),
+            ("// facts v2", "2"),
+            ("// facts v10 anything", "10"),
+            ("// facts v99999999999999999999.", "99999999999999999999"),
+        ] {
+            assert_eq!(
+                parse_errors(&format!("\n{comment}\n# House\n1 x\r\n1 y\n")),
+                [format!(
+                    "line 2: the list is in facts format v{version}, and this program reads only v1; leave the list as it is and update the program"
+                )],
+                "{comment}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_opening_comment_needs_a_version() {
+        let message = "line 1: the opening comment must start with \"// facts v1.\"";
+        for start in [
+            "//",
+            "// Each item: ID, text.",
+            "// facts",
+            "// facts 1.",
+            "// facts v",
+            "// facts v 1.",
+            "// facts v0.",
+            "// facts v01.",
+            "// facts v1.0",
+            "// facts v1..",
+            "// facts vx.",
+            "// Facts v1.",
+            "//facts v1.",
+            "//  facts v1.",
+        ] {
+            assert_eq!(
+                parse_errors(&format!("{start} Next ID: 3\n1 20260101 a\n# House\n")),
+                [message, "line 3: not an item: \"# House\""],
+                "{start}"
+            );
+        }
+        assert_eq!(
+            parse_errors("// my list\n1 20260101 a\n"),
+            [
+                message,
+                "line 1: the opening comment must contain \"Next ID: N\" exactly once"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_dot_after_the_version_is_optional() {
+        let facts = Facts::parse("// facts v1 Next ID: 3\n1 20260101 a\n").unwrap();
+        assert_eq!(facts, Facts::parse(&list(3, "1 20260101 a\n")).unwrap());
+    }
+
+    #[test]
+    fn an_expiry_can_be_before_the_last_used_date() {
+        let body = "1 20260102 20260101 a\n";
+        let facts = Facts::parse(&list(2, body)).unwrap();
+        assert_eq!(facts.items()[0].expiry, Some(day("20260101")));
+        assert_eq!(rendered_body(&facts), body);
     }
 }

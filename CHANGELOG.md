@@ -9,17 +9,26 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Facts lists** — a compact format for short, dated facts that an AI
   assistant reads whole and edits a few at a time, such as its own working
-  context. Each item has an ID, the date it was last confirmed and, if you
-  like, an expiry date. A list is a file of its own (`.facts`) or a
+  context. Each item has an ID, the date it was last used and, if you like,
+  an expiry date. A list is a file of its own (`.facts`) or a
   ```` ```facts ```` block in a markdown file, and need not be in a graf repo.
   See [docs/facts.md](docs/facts.md).
-  - `graf facts apply` adds, changes, confirms and deletes items by ID in one
-    batch. If any edit is faulty, nothing changes and every problem is
-    reported. That includes an expiry date typed in square brackets, such as
-    `[20270131]`, which would otherwise end up in the text unnoticed.
-  - `graf facts list` filters by age or expiry, `check` validates a list and
-    reports its size and expired items, and `renumber` starts the IDs again
-    from 1.
+  - `graf facts apply` adds, changes and deletes items by ID in one batch. If
+    any edit is faulty, nothing changes and every problem is reported. That
+    includes an expiry date typed in square brackets, such as `[20270131]`,
+    which would otherwise end up in the text unnoticed.
+  - The same command marks the items that were used, with `! ID...`. Rewording
+    an item does not change its last-used date, so
+    `graf facts list --unused-for 30` shows what nobody has relied on for a
+    month: good candidates for shortening or deleting.
+  - An expired item stays in the list and can still be edited. An expiry date
+    can also be today or past; the report of the edit then says so, in case the
+    date was not meant as an expiry.
+  - `graf facts list` also filters by expiry, `check` validates a list and
+    reports its size in characters and its expired items, and `renumber` starts
+    the IDs again from 1.
+  - The first line of a list names the version of the format, `// facts v1.`
+    A list without a version, or with one that graf does not know, is refused.
   - MCP clients get `graf_facts_apply` and `graf_facts_check`. Both require
     the user's local date, because the server's time zone can be wrong.
   - Avoid running `graf fix` or a task command on a document at the same moment

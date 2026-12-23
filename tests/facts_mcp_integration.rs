@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const LIST: &str = "\
-// Next ID: 46
+// facts v1. Next ID: 46
 12 20261201 Garage door sticks in the cold.
 31 20260814 20261115 Deck rebuild on hold
 45 20261220 20270105 Dishwasher leaks
@@ -125,11 +125,16 @@ fn apply_returns_one_line_per_edit_and_the_size() {
         lines[..3],
         [
             "+46 expires 20270131, 2 lines: Costs $5 with `cp`...",
-            "!12 date now 20261222: Garage door sticks in the cold.",
+            "!12 used 20261222: Garage door sticks in the cold.",
             "-45 deleted: Dishwasher leaks",
         ]
     );
-    assert!(lines[3].starts_with("file now has 3 items, about "));
+    let written = fixture.read("a.facts");
+    let chars = written.split_once('\n').unwrap().1.chars().count();
+    assert_eq!(
+        lines[3],
+        format!("file now has 3 items, {chars} characters")
+    );
     assert_eq!(lines.len(), 4);
     assert!(
         fixture
@@ -176,7 +181,7 @@ fn a_rejected_batch_is_an_error_and_the_server_goes_on() {
         ("graf_facts_apply", arguments)
     };
     let outcomes = fixture.calls(&[
-        apply("! 31\n= 12 fine\n- 99"),
+        apply("! 98\n= 12 fine\n- 99"),
         apply("- 12\r\n- 45\r\n"),
         apply(""),
         (
@@ -187,7 +192,7 @@ fn a_rejected_batch_is_an_error_and_the_server_goes_on() {
     assert_eq!(
         outcomes[0].as_ref().unwrap_err(),
         "Error: nothing changed\n\
-         line 1: item 31 expired 20261115 and today is 20261222; use \"= 31 EXPIRY\", or 00000000 to remove the expiry\n\
+         line 1: no item 98\n\
          line 3: no item 99"
     );
     assert_eq!(
@@ -299,12 +304,12 @@ fn a_block_is_chosen_by_name() {
     );
     let one = outcomes[3].as_ref().unwrap();
     assert_eq!(one.len(), 1);
-    assert!(one[0].starts_with("1 item, about "));
+    assert_eq!(one[0], "1 item, 35 characters");
 }
 
 #[test]
 fn check_reports_malformed_lists_as_an_error() {
-    let fixture = Fixture::with("a.facts", "// Next ID: 2\n1 20261222 a\n# b\nc\n");
+    let fixture = Fixture::with("a.facts", "// facts v1. Next ID: 2\n1 20261222 a\n# b\nc\n");
     let error = fixture
         .call(
             "graf_facts_check",
@@ -325,7 +330,7 @@ fn check_reports_malformed_lists_as_an_error() {
         )
         .unwrap_err();
     assert!(
-        error.starts_with("Error: not every block is valid\nblock house:\n3 items, about "),
+        error.starts_with("Error: not every block is valid\nblock house:\n3 items, "),
         "{error}"
     );
     assert!(

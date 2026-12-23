@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 const LIST: &str = "\
-// Next ID: 46
+// facts v1. Next ID: 46
 12 20261201 Garage door sticks in the cold.
  - next: capacitor
 31 20260814 20261115 Deck rebuild on hold
@@ -108,12 +108,12 @@ impl Fixture {
     }
 }
 
-/// Splits off the last line, which ends in a token estimate.
+/// Splits off the last line, which ends in a size.
 fn before_size<'a>(output: &'a str, size: &str) -> &'a str {
     let start = output.trim_end().rfind('\n').map_or(0, |index| index + 1);
     let (before, last) = output.split_at(start);
     assert!(last.starts_with(size), "{last}");
-    assert!(last.ends_with(" tokens\n"), "{last}");
+    assert!(last.ends_with(" characters\n"), "{last}");
     before
 }
 
@@ -123,10 +123,10 @@ fn apply_edits_the_file_and_reports_each_edit() {
     let ops = "+ 20270131 Wifi password is `a$b`\n= 12 Garage door fixed.\n! 45\n- 31\n";
     let output = fixture.apply(&["a.facts", TODAY[0], TODAY[1]], ops).ok();
     assert_eq!(
-        before_size(&output, "file now has 3 items, about "),
+        before_size(&output, "file now has 3 items, "),
         "+46 expires 20270131, 1 line: Wifi password is `a$b`\n\
          =12 text now 1 line: Garage door fixed.\n\
-         !45 date now 20261222: Dishwasher leaks\n\
+         !45 used 20261222: Dishwasher leaks\n\
          -31 deleted: Deck rebuild on hold\n"
     );
     let (comment, items) = fixture
@@ -137,7 +137,7 @@ fn apply_edits_the_file_and_reports_each_edit() {
     assert!(comment.contains("Next ID: 47."));
     assert_eq!(
         items,
-        "12 20261222 Garage door fixed.\n\
+        "12 20261201 Garage door fixed.\n\
          45 20261222 20270105 Dishwasher leaks\n\
          46 20261222 20270131 Wifi password is `a$b`\n"
     );
@@ -149,19 +149,27 @@ fn apply_says_which_date_it_assumed() {
     let output = fixture.apply(&["a.facts"], "! 12\n").ok();
     assert_eq!(
         before_size(&output, "file now has 3 items"),
-        "!12 date now 20261223: Garage door sticks in the cold....\n\
-         dated 20261223, today in UTC; pass --today if the user's date is different\n"
+        "!12 used 20261223: Garage door sticks in the cold....\n\
+         today taken as 20261223, the date in UTC; pass --today if the user's date is different\n"
     );
-    let output = fixture.apply(&["a.facts"], "- 12\n").ok();
-    assert!(!output.contains("dated"), "nothing was dated: {output}");
+    let output = fixture.apply(&["a.facts"], "= 31 20261222\n").ok();
+    assert_eq!(
+        before_size(&output, "file now has 3 items"),
+        "=31 now expired 20261222: Deck rebuild on hold\n\
+         today taken as 20261223, the date in UTC; pass --today if the user's date is different\n"
+    );
+    for ops in ["= 31 00000000 On hold\n", "- 12\n"] {
+        let output = fixture.apply(&["a.facts"], ops).ok();
+        assert!(!output.contains("today"), "no use of the date: {output}");
+    }
 
     let mut fixture = Fixture::with("a.facts", LIST);
     fixture.zone = "America/Los_Angeles";
     let output = fixture.apply(&["a.facts"], "! 45\n").ok();
     assert_eq!(
         before_size(&output, "file now has 3 items"),
-        "!45 date now 20261222: Dishwasher leaks\n\
-         dated 20261222, today in America/Los_Angeles; pass --today if the user's date is different\n"
+        "!45 used 20261222: Dishwasher leaks\n\
+         today taken as 20261222, the date in America/Los_Angeles; pass --today if the user's date is different\n"
     );
 }
 
@@ -200,7 +208,7 @@ fn an_edit_whose_report_is_lost_is_not_called_a_failed_edit() {
 #[test]
 fn list_and_renumber_use_the_named_block() {
     let house = format!("```facts house\n{LIST}```\n");
-    let text = format!("{house}\n```facts car\n// Next ID: 9\n8 20261201 Tires\n```\n");
+    let text = format!("{house}\n```facts car\n// facts v1. Next ID: 9\n8 20261201 Tires\n```\n");
     let fixture = Fixture::with("a.md", &text);
     assert_eq!(
         fixture.facts(&["list", "a.md", "--block", "car"]).ok(),
@@ -230,7 +238,7 @@ fn apply_edits_the_named_block() {
         .apply(&["a.md", "--block", "car", TODAY[0], TODAY[1]], "+ x\n")
         .ok();
     assert_eq!(
-        before_size(&output, "block car now has 1 item, about "),
+        before_size(&output, "block car now has 1 item, 13 "),
         "+1 1 line: x\n"
     );
     assert!(fixture.read("a.md").starts_with(&text[..text.len() - 4]));
@@ -247,8 +255,8 @@ fn a_failed_apply_changes_nothing() {
     let fixture = Fixture::with("a.facts", LIST);
     let cases: [(&[u8], &str); 3] = [
         (
-            b"+ fine\n! 31\n= 99 x\n",
-            "line 2: item 31 expired 20261115 and today is 20261222; use \"= 31 EXPIRY\", or 00000000 to remove the expiry\n\
+            b"+ fine\n! 98\n= 99 x\n",
+            "line 2: no item 98\n\
              line 3: no item 99\n",
         ),
         (b"", "no edits given\n"),
@@ -292,13 +300,13 @@ fn list_prints_items_and_filters_them() {
             .collect()
     };
     assert_eq!(ids(&[]), [12, 31, 45]);
-    assert_eq!(ids(&["--older-than", "20"]), [12, 31]);
-    assert_eq!(ids(&["--older-than", "21"]), [31]);
+    assert_eq!(ids(&["--unused-for", "20"]), [12, 31]);
+    assert_eq!(ids(&["--unused-for", "21"]), [31]);
     assert_eq!(ids(&["--expired"]), [31]);
     assert_eq!(ids(&["--expires-within", "14"]), [31, 45]);
     assert_eq!(ids(&["--expires-within", "13"]), [31]);
-    assert_eq!(ids(&["--older-than", "20", "--expires-within", "14"]), [31]);
-    assert_eq!(ids(&["--older-than", "1000"]), [0; 0]);
+    assert_eq!(ids(&["--unused-for", "20", "--expires-within", "14"]), [31]);
+    assert_eq!(ids(&["--unused-for", "1000"]), [0; 0]);
 
     // One day later by the clock.
     let output = fixture
@@ -319,7 +327,7 @@ fn list_as_json_has_iso_dates() {
         items[0],
         serde_json::json!({
             "id": 12,
-            "date": "2026-12-01",
+            "last_used": "2026-12-01",
             "expiry": null,
             "text": "Garage door sticks in the cold.\n- next: capacitor",
         })
@@ -334,21 +342,17 @@ fn check_reports_size_target_and_expired_items() {
     let output = check(&TODAY);
     let (size, expired) = output.split_once('\n').unwrap();
     assert_eq!(expired, "31 expired 20261115: Deck rebuild on hold\n");
-    let tokens: usize = size
-        .strip_prefix("3 items, about ")
-        .and_then(|rest| rest.strip_suffix(" tokens"))
-        .unwrap()
-        .parse()
-        .unwrap();
+    let chars = LIST.split_once('\n').unwrap().1.chars().count();
+    assert_eq!(size, format!("3 items, {chars} characters"));
 
     let with_target = |target: usize| {
         let output = check(&["--target", &target.to_string()]);
         output.lines().next().unwrap().to_string()
     };
-    assert_eq!(with_target(tokens), format!("{size}, target {tokens}"));
+    assert_eq!(with_target(chars), format!("{size}, target {chars}"));
     assert_eq!(
-        with_target(tokens - 1),
-        format!("{size}, 1 over the target of {}", tokens - 1)
+        with_target(chars - 1),
+        format!("{size}, 1 over the target of {}", chars - 1)
     );
 
     assert!(check(&[]).ends_with("\n31 expired 20261115: Deck rebuild on hold\n"));
@@ -363,7 +367,7 @@ fn check_covers_every_block() {
     let fixture = Fixture::with("a.md", &text);
     let ran = fixture.facts(&["check", "a.md", TODAY[0], TODAY[1]]);
     assert_eq!(ran.code, 1);
-    assert!(ran.stdout.starts_with("block house:\n3 items, about "));
+    assert!(ran.stdout.starts_with("block house:\n3 items, "));
     assert_eq!(
         ran.stderr,
         "block on line 9:\nfile line 10: not an item: \"# Car\"\n"
@@ -444,7 +448,7 @@ fn a_slug_path_is_found_through_the_manifest() {
 fn help_explains_the_format_and_the_edits() {
     let fixture = Fixture::new();
     let format = fixture.facts(&["--help"]).ok();
-    assert!(format.contains("// Next ID: 46\n12 20261222 "));
+    assert!(format.contains("// facts v1. Next ID: 46\n12 20261222 "));
     let edits = fixture.facts(&["apply", "--help"]).ok();
     assert!(edits.contains("\n+ EXPIRY TEXT        add an item with an expiry\n"));
     assert!(edits.contains("<<'EOF'\n+ "));

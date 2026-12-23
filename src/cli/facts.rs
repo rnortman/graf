@@ -15,16 +15,16 @@ use graf_facts::{EDIT_SYNTAX, Facts, Item, format_date, summarize};
 const FORMAT_HELP: &str = "\
 A list looks like this:
 
-// Next ID: 46
+// facts v1. Next ID: 46
 12 20261222 Garage door fixed on Dec 20.
  - it was the capacitor
 45 20261222 20270131 Dishwasher leaks on the long cycle
 
-Each item is an ID, the date it was last written or confirmed true, an optional
-expiry date (good through that day, then review), and text. Dates are YYYYMMDD.
-Lines starting with a space continue the item above; that one space is not part
-of the text. Order means nothing. The tool writes the opening comment, which
-holds the ID counter.
+Each item is an ID, the date it was last used, an optional expiry date (good
+through that day, then review), and text. Dates are YYYYMMDD. Lines starting
+with a space continue the item above; that one space is not part of the text.
+Order means nothing. The tool writes the opening comment, which holds the
+version of the format and the ID counter.
 
 A bare file, by convention with the extension .facts, is one list. A .md or
 .markdown file holds lists in fenced blocks labelled facts, which start at the
@@ -80,9 +80,9 @@ struct ListArgs {
     #[command(flatten)]
     list: ListRef,
 
-    /// Only items dated more than DAYS days ago
+    /// Only items last used more than DAYS days ago
     #[arg(long, value_name = "DAYS")]
-    older_than: Option<u32>,
+    unused_for: Option<u32>,
 
     /// Only items whose expiry has passed
     #[arg(long, conflicts_with = "expires_within")]
@@ -96,7 +96,7 @@ struct ListArgs {
     #[arg(long, value_name = "YYYY-MM-DD", value_parser = parse_today)]
     today: Option<NaiveDate>,
 
-    /// Print a JSON array of {id, date, expiry, text}
+    /// Print a JSON array of {id, last_used, expiry, text}
     #[arg(long)]
     json: bool,
 }
@@ -110,8 +110,8 @@ struct CheckArgs {
     #[arg(long, value_name = "NAME")]
     block: Option<String>,
 
-    /// Compare each list's size with this many tokens
-    #[arg(long, value_name = "TOKENS")]
+    /// Compare each list's size with this many characters
+    #[arg(long, value_name = "CHARS")]
     target: Option<usize>,
 
     /// The date that decides what has expired (default: today)
@@ -190,10 +190,10 @@ fn apply(args: ApplyArgs) -> Result<String> {
     let applied = file::apply(&path, args.list.block.as_deref(), &ops, today)?;
     let mut lines: Vec<String> = applied.changes.iter().map(ToString::to_string).collect();
     if let Some(zone) = assumed_zone
-        && applied.changes.iter().any(|change| change.sets_date())
+        && applied.changes.iter().any(|change| change.uses_today())
     {
         lines.push(format!(
-            "dated {}, today in {zone}; pass --today if the user's date is different",
+            "today taken as {}, the date in {zone}; pass --today if the user's date is different",
             format_date(today)
         ));
     }
@@ -224,8 +224,8 @@ fn list(args: ListArgs) -> Result<()> {
         .items()
         .iter()
         .filter(|item| {
-            args.older_than
-                .is_none_or(|days| (*today - item.date).num_days() > i64::from(days))
+            args.unused_for
+                .is_none_or(|days| (*today - item.last_used).num_days() > i64::from(days))
                 && (!args.expired || item.expired_on(*today))
                 && args.expires_within.is_none_or(|days| {
                     item.expiry
@@ -240,7 +240,7 @@ fn list(args: ListArgs) -> Result<()> {
             .map(|item| {
                 serde_json::json!({
                     "id": item.id,
-                    "date": item.date,
+                    "last_used": item.last_used,
                     "expiry": item.expiry,
                     "text": item.text,
                 })
@@ -312,10 +312,10 @@ pub(super) fn reports(
 
 /// The size of a list, then its expired items.
 fn check_lines(facts: &Facts, target: Option<usize>, today: NaiveDate) -> Vec<String> {
-    let tokens = facts.approx_tokens();
+    let chars = facts.chars();
     let against_target = match target {
-        Some(target) if tokens > target => {
-            format!(", {} over the target of {target}", tokens - target)
+        Some(target) if chars > target => {
+            format!(", {} over the target of {target}", chars - target)
         }
         Some(target) => format!(", target {target}"),
         None => String::new(),
@@ -341,11 +341,7 @@ fn block_label(place: &Place) -> String {
 }
 
 fn size(facts: &Facts) -> String {
-    format!(
-        "{}, about {} tokens",
-        count_items(facts),
-        facts.approx_tokens()
-    )
+    format!("{}, {} characters", count_items(facts), facts.chars())
 }
 
 fn count_items(facts: &Facts) -> String {
