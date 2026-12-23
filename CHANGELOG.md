@@ -5,6 +5,25 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Facts lists** — a compact format for short, dated facts that an AI
+  assistant reads whole and edits a few at a time, such as its own working
+  context. Each item has an ID, the date it was last confirmed and, if you
+  like, an expiry date. A list is a file of its own (`.facts`) or a
+  ```` ```facts ```` block in a markdown file, and need not be in a graf repo.
+  See [docs/facts.md](docs/facts.md).
+  - `graf facts apply` adds, changes, confirms and deletes items by ID in one
+    batch. If any edit is faulty, nothing changes and every problem is
+    reported.
+  - `graf facts list` filters by age or expiry, `check` validates a list and
+    reports its size and expired items, and `renumber` starts the IDs again
+    from 1.
+  - MCP clients get `graf_facts_apply` and `graf_facts_check`. Both require
+    the user's local date, because the server's time zone can be wrong.
+  - Avoid running `graf fix` or a task command on a document at the same moment
+    as a facts edit to it: one of the two changes can be lost.
+
 ### Changed
 
 - YAML frontmatter is now parsed by `serde-saphyr` instead of the deprecated
@@ -20,9 +39,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     trailing newline.
 - The `migrate_completed_date` tool now rejects a date key that is present
   but empty or null, instead of treating it as absent.
+- `graf lint` accepts a `.facts` file without a `.md` file beside it.
 
 ### Fixed
 
+- Changed files with spaces, quotes or non-ASCII characters in their names are
+  now recognised by `graf lint --changed` and by the cache behind task queries.
+  Their names were misread before.
 - Values spelled `null`, `Null`, `NULL` or `~` are written quoted, so a label,
   link or other text field holding that word reads back as text instead of
   failing to parse.

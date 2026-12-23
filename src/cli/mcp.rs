@@ -1,6 +1,7 @@
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use brenn_mcp::{Server, Tool};
 use chrono::NaiveDate;
 use clap::Args;
@@ -11,8 +12,9 @@ use graf::frontmatter::{Effort, Recurrence, Status};
 use graf::lint::{self, LintOptions};
 use graf::manifest::AppManifest;
 use graf::todo::{self, AddOptions, DoneOptions, ReorderOptions, ScheduleOptions};
+use graf_facts::EDIT_SYNTAX;
 
-use super::ResolvedRepo;
+use super::{ResolvedRepo, facts};
 
 #[derive(Args)]
 pub struct McpArgs {
@@ -83,6 +85,9 @@ user did the task, in their local timezone. Pass the user's true local \
 date; do not guess. graf_todo_cancel requires `today` — the user's true \
 local date.
 
+Facts lists, whether bare files (.facts) or ```facts blocks in markdown files, \
+are edited with graf_facts_apply.
+
 Call graf_ref_* tools for detailed reference: graf_ref_frontmatter_schema, \
 graf_ref_attachments, graf_ref_links, graf_ref_context_link.";
 
@@ -103,6 +108,8 @@ pub fn run(args: McpArgs) -> Result<()> {
         .with_tool(TodoCancelTool(ctx.clone()))
         .with_tool(TodoScheduleTool(ctx.clone()))
         .with_tool(TodoReorderTool(ctx.clone()))
+        .with_tool(FactsApplyTool)
+        .with_tool(FactsCheckTool)
         .with_tool(ManifestListTool)
         .with_tool(ManifestCheckTool)
         .with_tool(RefFrontmatterSchemaTool)
@@ -200,7 +207,10 @@ Convention:
 - The attachment shares the same basename as its .md sidecar.
   Example: report.md + report.pdf
 - The .md file lists the attachment's extension in its frontmatter:
-  attachments: [.pdf]"
+  attachments: [.pdf]
+
+A .facts file (a list of facts, edited with graf_facts_apply) is not an \
+attachment. It stands alone and needs no .md beside it."
         ))
     }
 }
@@ -1089,6 +1099,161 @@ impl Tool for TodoReorderTool {
     }
 }
 
+// TODO(facts-brenn-managed-file): offers no way to name a file that the agent
+// has no path to.
+fn facts_file_property() -> Value {
+    json!({
+        "type": "string",
+        "description": "The file that holds the list: an absolute path, ~/path or slug:path. Not a relative path."
+    })
+}
+
+fn facts_file(args: &Value) -> Result<PathBuf> {
+    let file = required_string(args, "file")?;
+    let path = facts::resolve_path(file)?;
+    if path.is_relative() {
+        bail!("{file:?} is a relative path; give an absolute path, ~/path or slug:path");
+    }
+    Ok(path)
+}
+
+fn facts_today(args: &Value) -> Result<NaiveDate> {
+    facts::parse_today(required_string(args, "today")?)
+}
+
+static FACTS_APPLY_DESCRIPTION: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "\
+Edit a facts list, which is a bare file (.facts) or a ```facts block in a \
+markdown file, by item ID and all or nothing; to start one, create an empty \
+file or put an empty ```facts block in a markdown file.
+
+Edits, for `ops`:
+
+{EDIT_SYNTAX}"
+    )
+});
+
+struct FactsApplyTool;
+
+impl FactsApplyTool {
+    fn apply(args: &Value) -> Result<Vec<String>> {
+        let path = facts_file(args)?;
+        let block = optional_string(args, "block")?;
+        let ops = required_string(args, "ops")?;
+        let today = facts_today(args)?;
+        let applied = graf_facts::file::apply(&path, block, ops, today)?;
+        let mut lines: Vec<String> = applied.changes.iter().map(ToString::to_string).collect();
+        lines.push(facts::new_size(&applied));
+        Ok(lines)
+    }
+}
+
+impl Tool for FactsApplyTool {
+    fn name(&self) -> &str {
+        "graf_facts_apply"
+    }
+
+    fn description(&self) -> &str {
+        &FACTS_APPLY_DESCRIPTION
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "file": facts_file_property(),
+                "ops": {
+                    "type": "string",
+                    "description": "The edits, one after another, each on a new line"
+                },
+                "today": today_property(),
+                "block": {
+                    "type": "string",
+                    "description": "Name of the block (```facts NAME), needed if a markdown file has several"
+                }
+            },
+            "required": ["file", "ops", "today"]
+        })
+    }
+
+    // The outermost message must hold the error's whole text: the client may be
+    // shown nothing else.
+    fn call(&self, args: Value) -> Result<Value> {
+        let lines = Self::apply(&args).map_err(|error| anyhow!("nothing changed\n{error:#}"))?;
+        Ok(json!(lines))
+    }
+}
+
+struct FactsCheckTool;
+
+impl FactsCheckTool {
+    fn check(args: &Value) -> Result<Vec<String>> {
+        let path = facts_file(args)?;
+        let block = optional_string(args, "block")?;
+        let today = facts_today(args)?;
+        let target = match &args["target"] {
+            Value::Null => None,
+            value => Some(
+                value
+                    .as_u64()
+                    .and_then(|target| usize::try_from(target).ok())
+                    .context("target must be a non-negative integer")?,
+            ),
+        };
+
+        let reports = facts::reports(graf_facts::file::check(&path, block)?, target, today);
+        let valid = reports.iter().all(|report| report.valid);
+        let several = reports.len() > 1;
+        let lines: Vec<String> = reports
+            .into_iter()
+            .flat_map(|report| report.lines)
+            .collect();
+        if valid {
+            Ok(lines)
+        } else if several {
+            bail!("not every block is valid\n{}", lines.join("\n"))
+        } else {
+            bail!("{}", lines.join("\n"))
+        }
+    }
+}
+
+impl Tool for FactsCheckTool {
+    fn name(&self) -> &str {
+        "graf_facts_check"
+    }
+
+    fn description(&self) -> &str {
+        "Validate a facts list, for example after editing it by hand, and report its size and \
+         its expired items. Changes nothing."
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "file": facts_file_property(),
+                "today": today_property(),
+                "block": {
+                    "type": "string",
+                    "description": "Check only the block with this name (default: every block in the file)"
+                },
+                "target": {
+                    "type": "integer",
+                    "description": "Compare each list's size with this many tokens"
+                }
+            },
+            "required": ["file", "today"]
+        })
+    }
+
+    fn call(&self, args: Value) -> Result<Value> {
+        let lines = Self::check(&args).map_err(|error| anyhow!("{error:#}"))?;
+        Ok(json!(lines))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Manifest list tool
 // ---------------------------------------------------------------------------
@@ -1171,6 +1336,21 @@ fn parse_string_array(val: &Value) -> Result<Vec<String>> {
         .collect()
 }
 
+/// A string parameter. Null counts as absent; any other type is an error.
+fn optional_string<'a>(args: &'a Value, name: &str) -> Result<Option<&'a str>> {
+    match &args[name] {
+        Value::Null => Ok(None),
+        Value::String(value) => Ok(Some(value)),
+        _ => bail!("{name} must be a string"),
+    }
+}
+
+fn required_string<'a>(args: &'a Value, name: &str) -> Result<&'a str> {
+    optional_string(args, name)?.with_context(|| format!("missing required field: {name}"))
+}
+
+// TODO(quality-typed-mcp-parameters-only-for-facts): a value that is not a
+// string counts as absent, here and in the other parameters of the todo tools.
 fn parse_date_field(val: &Value) -> Result<Option<NaiveDate>> {
     match val.as_str() {
         Some(s) => {

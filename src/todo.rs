@@ -1815,6 +1815,8 @@ fn mutate_and_write(
 ) -> Result<frontmatter::Frontmatter> {
     let abs_path = repo_dir.join(rel_path);
     let new_content = frontmatter::rewrite_frontmatter(content, mutations)?;
+    // TODO(quality-graf-writers-ignore-the-facts-lock): undoes a facts edit made since
+    // `content` was read.
     fs::write(&abs_path, &new_content)
         .with_context(|| format!("writing {}", rel_path.display()))?;
     // Re-parse from disk to confirm write landed correctly

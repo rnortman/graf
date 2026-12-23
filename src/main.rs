@@ -32,6 +32,9 @@ enum Command {
 
     /// Query and manage tasks
     Todo(cli::todo::TodoArgs),
+
+    /// Read and edit lists of short, dated facts
+    Facts(cli::facts::FactsArgs),
 }
 
 fn main() -> Result<()> {
@@ -45,5 +48,6 @@ fn main() -> Result<()> {
         Command::Manifest(args) => cli::manifest::run(args),
         Command::Reindex(args) => cli::reindex::run(args),
         Command::Todo(args) => cli::todo::run(args),
+        Command::Facts(args) => cli::facts::run(args),
     }
 }

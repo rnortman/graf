@@ -154,7 +154,7 @@ piped or called by an LLM tool), JSON is the default.
 
 ## MCP Server
 
-The MCP server (`graf mcp`) exposes all commands as tools.  Every
+The MCP server (`graf mcp`) exposes most commands as tools.  Every
 repo-aware tool accepts an optional `repo` parameter (slug or path),
 matching the CLI behavior.
 

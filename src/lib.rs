@@ -32,6 +32,12 @@ pub fn is_md(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "md")
 }
 
+/// Check if a path has the extension of a facts list, which needs no `.md`
+/// file beside it.
+pub fn is_facts(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "facts")
+}
+
 /// Files that should be skipped during repo traversal.
 pub fn should_skip_file(rel_path: &Path) -> bool {
     rel_path

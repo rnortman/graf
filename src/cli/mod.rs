@@ -10,6 +10,7 @@ use graf::lint::{LintOptions, LintResult};
 use graf::manifest::{AppManifest, RepoConfig};
 use graf::todo::{QueryOptions, ReorderAnchor, TodoError, TodoItem, TodoQueryResult};
 
+pub mod facts;
 pub mod fix;
 pub mod lint;
 pub mod manifest;

@@ -39,6 +39,6 @@ When completing a TODO, remove both the TODO.md entry and all `// TODO(slug)` co
 ## Code Standards
 
 - Rust edition 2024, stable toolchain.
-- `cargo clippy` must pass with no warnings. `cargo test` must pass.
+- `cargo clippy --workspace` must pass with no warnings. `cargo test --workspace` must pass.
 - Pre-commit hook runs `make check`.
 - Default branch: `main`.

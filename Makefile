@@ -30,10 +30,10 @@ fmt:
 
 # TODO(clippy-gate-skips-tests): no --all-targets, so test code is ungated.
 clippy:
-	cargo clippy -- -D warnings
+	cargo clippy --workspace -- -D warnings
 
 test:
-	cargo test
+	cargo test --workspace
 
 clean:
 	cargo clean

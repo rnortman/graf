@@ -230,3 +230,53 @@ fn test_lint_nonexistent_file() {
             .contains("file not found")
     );
 }
+
+#[test]
+fn test_lint_facts_file_needs_no_md_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = setup_repo(tmp.path());
+    // Git quotes the second name unless told not to.
+    std::fs::write(repo.join("house.facts"), "").unwrap();
+    std::fs::write(repo.join("caf\u{e9} list.facts"), "").unwrap();
+    std::fs::write(repo.join("scan.pdf"), "").unwrap();
+
+    for mode in [&[][..], &["--changed"]] {
+        let output = graf()
+            .args(["lint", "--repo", repo.to_str().unwrap()])
+            .args(mode)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "scan.pdf is an orphan");
+        let result = parse_json_stdout(&output);
+        let errors = result["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{mode:?}: {errors:?}");
+        assert!(errors[0]["path"].as_str().unwrap().ends_with("scan.pdf"));
+    }
+
+    std::fs::remove_file(repo.join("scan.pdf")).unwrap();
+    for mode in [&[][..], &["--changed"]] {
+        let output = graf()
+            .args(["lint", "--repo", repo.to_str().unwrap()])
+            .args(mode)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{mode:?}");
+    }
+}
+
+#[test]
+fn test_lint_changed_explains_a_leftover_facts_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = setup_repo(tmp.path());
+    std::fs::write(repo.join(".graf-facts-AbC123"), "").unwrap();
+    let output = graf()
+        .args(["lint", "--changed", "--repo", repo.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let result = parse_json_stdout(&output);
+    let errors = result["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("delete it"), "{message}");
+}

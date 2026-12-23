@@ -109,7 +109,8 @@ pub fn maybe_migrate_legacy(
         .validate()
         .with_context(|| format!("validating migrated {}", rel_path.display()))?;
 
-    // Only now persist.
+    // TODO(quality-graf-writers-ignore-the-facts-lock): undoes a facts edit made since
+    // `content` was read.
     fs::write(abs_path, &new_content)
         .with_context(|| format!("writing migrated file {}", abs_path.display()))?;
 

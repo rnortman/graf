@@ -41,13 +41,43 @@ refactor.
 ## `clippy-gate-skips-tests`
 
 The `make check` clippy gate (`Makefile`, `clippy:` target) runs `cargo clippy
--- -D warnings` without `--all-targets`, so test code is ungated. `cargo clippy
+--workspace -- -D warnings` without `--all-targets`, so test code is ungated. `cargo clippy
 --all-targets` currently emits ~25 warnings in test modules (useless `vec!`,
 redundant closures, etc.). CLAUDE.md's "clippy must pass with no warnings" thus
 holds only for lib/bin code while test-code lint rot accumulates silently. The
 warnings predate this work. Fixing means adding `--all-targets` to the clippy
 target and burning down the existing test-code warnings — a project-wide
 lint-gate policy change, separate from any feature work.
+
+## `facts-brenn-managed-file`
+
+`graf facts apply`, `graf_facts_apply` and `graf_facts_check` all need the
+path of a facts file. Brenn is to maintain a facts file of its own, holding a
+conversation's context, to which the agent may have no path. That file must be
+editable through the facts tooling, by a handle or as the default when no file
+is given. The user's words, where "it" is the context file:
+
+> If it's not in their own repo, we can use a special filename/handle in the
+> tools to indicate the brenn-managed context (or that could be the default if
+> no file provided).
+
+Two routes are open: graf's tools accept the handle and something behind them
+reaches Brenn's file, or Brenn offers a tool of its own built on the
+`graf-facts` library.
+
+Two more requirements hold on either route. They come from the facts design and
+its review, not from the user's words:
+
+- The opening comment says "Edit with `graf facts apply`". That must be true
+  for such a file, or the comment must be changed for it.
+- An agent must be able to make the edit when nobody is there to approve a
+  tool call.
+
+Done when an agent without a path to the file can edit it under both
+requirements. If Brenn's own tool provides that, graf's `file` parameter stays
+as it is, and this entry and its comments are removed.
+
+Deferred because there is no Brenn-managed file yet.
 
 ## `frozen-series-effective-date`
 
@@ -98,3 +128,44 @@ from inside someone else's hook has the same exposure), and whether to take
 brenn's `git-fixture` as a dev-dependency or write a graf-local helper.
 Deferred because it spans eight files and 42 call sites plus that mechanism
 decision.
+
+## `quality-graf-writers-ignore-the-facts-lock`
+
+`graf facts apply` and `renumber` read and replace a file under a lock on its
+directory (`rewrite` in `crates/graf-facts/src/file.rs`). A ```` ```facts ````
+block can be in a graf document, and graf's other commands rewrite whole
+documents without that lock: `lint_md_file` (`src/lint.rs`, `graf fix`),
+`mutate_and_write` (`src/todo.rs`, every todo mutation) and
+`maybe_migrate_legacy` (`src/migrate.rs`, run by the cache sync). If one of
+them reads a document, a facts batch is written to it, and the command then
+writes, the batch is gone although `apply` reported success. In the opposite
+order the frontmatter change is lost.
+
+Taking the lock around the write alone does not help: either the lock is held
+from the read on, or the file is compared under the lock with what was read
+before it is written. Open questions: which of the two; whether a todo command
+that finds the file changed fails or starts again, given that a sync may
+migrate files during a plain query; and whether these commands may stop working
+on a file system without lock support. Done when neither order loses a change,
+with a test for each writer, and `docs/facts.md` no longer warns about graf's
+own commands.
+
+Deferred because it changes how every todo command can fail, which is a
+decision separate from the facts tooling.
+
+## `quality-typed-mcp-parameters-only-for-facts`
+
+The todo tools in `src/cli/mcp.rs` treat a parameter of the wrong type as
+absent: `args["x"].as_str()`, `as_u64()`, `parse_date_field`,
+`parse_string_array`, `parse_status_array` and `parse_recurrence_field`. So
+`graf_todo_add` with `"due_date": 20270101` beside a valid `check_in_date`
+creates the task without the due date and reports success. The facts tools
+refuse such values (`optional_string`, `required_string`).
+
+Work: refuse every value that is neither null nor of the declared type, in all
+of the older tools. The tolerance is deliberate today: the test
+`parse_recurrence_field_non_object_is_none` pins it. It also needs deciding how
+the error is returned by the tools that answer with structured error codes.
+
+Deferred because it changes the contract of tools that are in use, which is a
+decision separate from the facts tooling.

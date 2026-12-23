@@ -123,6 +123,10 @@ Document body here.
 | `graf manifest add` | Add a repo to the application manifest |
 | `graf manifest list` | List all manifest entries |
 | `graf manifest check` | Validate the manifest against repo configs |
+| `graf facts apply <file>` | Edit a [facts list](docs/facts.md) with a batch of edits from stdin |
+| `graf facts list <file>` | Print a facts list, optionally filtered by age or expiry |
+| `graf facts check <file>` | Validate facts lists; report size and expired items |
+| `graf facts renumber <file>` | Give a facts list's items new IDs from 1 |
 | `graf reindex` | Rebuild the SQLite cache from scratch |
 | `graf mcp` | Run as an MCP server (JSON-RPC over stdio) |
 
@@ -131,21 +135,24 @@ in another repo — see the [multi-repo guide](docs/multi-repo.md).
 
 ### Common flags
 
-- `--json` — JSON output (auto-enabled when stdout is not a TTY)
+- `--json` — JSON output (auto-enabled when stdout is not a TTY). Among the
+  `graf facts` commands only `list` has it, and there it is never automatic.
 - `--repo <slug|path>` — repo slug or path. Defaults to the current
   directory, except `graf todo` (query), which defaults to every repo in the
-  manifest.
+  manifest. `graf facts` does not take it: its files are plain paths, relative
+  to the current directory, or `slug:path`.
 
 ## MCP Server
 
 `graf mcp` serves MCP over stdio, for use by Claude Code or other MCP
 clients. The tool surface is close to the CLI but not identical: the
 `graf_ref_*` tools are MCP-only, returning reference material an LLM would
-otherwise have to guess at.
+otherwise have to guess at, and `graf facts list` and `renumber` are CLI-only.
 
 | Group | Tools |
 |-------|-------|
 | Validation | `graf_lint`, `graf_fix`, `graf_reindex` |
 | Todos | `graf_todo_query`, `graf_todo_add`, `graf_todo_done`, `graf_todo_cancel`, `graf_todo_schedule`, `graf_todo_reorder` |
+| Facts | `graf_facts_apply`, `graf_facts_check` |
 | Manifest | `graf_manifest_list`, `graf_manifest_check` |
 | Reference (MCP-only) | `graf_ref_frontmatter_schema`, `graf_ref_attachments`, `graf_ref_links`, `graf_ref_context_link` |

@@ -921,6 +921,29 @@ updated: '2026-03-16T00:00:00Z'
         assert!(frontmatter_yaml_range(content).unwrap().is_none());
     }
 
+    /// `frontmatter_yaml_range` and `frontmatter_len` in `graf-facts` must agree
+    /// on where the frontmatter ends.
+    #[test]
+    fn facts_blocks_start_where_the_frontmatter_ends() {
+        for (open, close) in [
+            ("---\n", "---\n"),
+            ("\n\n---\n", "---\n"),
+            ("--- \n", "--- \t\n"),
+            ("---\r\n", "---\r\n"),
+        ] {
+            let decoy = "tldr: x\n```facts decoy\n```\n";
+            let body = "```facts body\n```\n\n---\n";
+            let content = format!("{open}{decoy}{close}{body}");
+
+            let range = frontmatter_yaml_range(&content).unwrap().unwrap();
+            assert_eq!(&content[range], decoy.trim_end(), "{content:?}");
+
+            let document = graf_facts::markdown::Document::new(&content);
+            let names: Vec<_> = document.blocks().iter().map(|block| block.name()).collect();
+            assert_eq!(names, [Some("body")], "{content:?}");
+        }
+    }
+
     #[test]
     fn test_verified_date() {
         let content = "---\ntldr: test\nverified_date: 2025-04-03\n---\n";

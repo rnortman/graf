@@ -3,12 +3,13 @@ use chrono::{DateTime, NaiveDate, Utc};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use graf_facts::file::TEMPORARY_PREFIX;
 use serde_json::{Value, json};
 
 use crate::errors::FileError;
 use crate::frontmatter::{self, Field, FieldMutation, Frontmatter, Status};
 use crate::git::{self, FileChange};
-use crate::{collect_repo_files, is_md, should_skip_file};
+use crate::{collect_repo_files, is_facts, is_md, should_skip_file};
 
 pub struct LintOptions {
     pub fix: bool,
@@ -216,7 +217,10 @@ pub fn lint_all(options: &LintOptions) -> Result<LintResult> {
     let all_files = collect_repo_files(&options.repo_dir)?;
 
     let md_files: Vec<&PathBuf> = all_files.iter().filter(|p| is_md(p)).collect();
-    let non_md_files: Vec<&PathBuf> = all_files.iter().filter(|p| !is_md(p)).collect();
+    let non_md_files: Vec<&PathBuf> = all_files
+        .iter()
+        .filter(|p| !is_md(p) && !is_facts(p))
+        .collect();
 
     let mut result = LintResult::default();
 
@@ -240,7 +244,7 @@ pub fn lint_changed(options: &LintOptions) -> Result<LintResult> {
     let md_changes: Vec<_> = changed.iter().filter(|f| is_md(&f.path)).collect();
     let non_md_changes: Vec<_> = changed
         .iter()
-        .filter(|f| !is_md(&f.path) && f.change != FileChange::Deleted)
+        .filter(|f| !is_md(&f.path) && !is_facts(&f.path) && f.change != FileChange::Deleted)
         .collect();
 
     let md_paths: Vec<PathBuf> = md_changes.iter().map(|f| f.path.clone()).collect();
@@ -257,6 +261,16 @@ pub fn lint_changed(options: &LintOptions) -> Result<LintResult> {
     for cf in &non_md_changes {
         let abs = options.repo_dir.join(&cf.path);
         if should_skip_file(&cf.path) {
+            continue;
+        }
+        // Reported, not skipped: it is a copy of the whole edited file, and
+        // `git add -A` would commit it.
+        let name = cf.path.file_name().and_then(|name| name.to_str());
+        if name.is_some_and(|name| name.starts_with(TEMPORARY_PREFIX)) {
+            result.errors.push(FileError::new(
+                &cf.path,
+                "temporary file of a `graf facts` edit; if no edit is running, delete it",
+            ));
             continue;
         }
         let md_sibling = abs.with_extension("md");
@@ -321,6 +335,8 @@ fn lint_md_file(
     if fix && result.errors.len() == errors_before {
         let new_content = apply_fixes(&content, abs_path, change)?;
         if new_content != content {
+            // TODO(quality-graf-writers-ignore-the-facts-lock): undoes a facts edit made
+            // since the read.
             std::fs::write(abs_path, &new_content)
                 .with_context(|| format!("failed to write {}", abs_path.display()))?;
             result.files_fixed.push(abs_path.to_path_buf());

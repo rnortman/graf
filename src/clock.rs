@@ -134,6 +134,11 @@ impl Clock {
         self.now().date_naive()
     }
 
+    /// IANA name of the zone that decides what "today" is.
+    pub fn zone_name(&self) -> &'static str {
+        self.tz.name()
+    }
+
     /// The current instant in the user's zone.
     ///
     /// Respects `GRAF_NOW_OVERRIDE` when set.
