@@ -1099,8 +1099,6 @@ impl Tool for TodoReorderTool {
     }
 }
 
-// TODO(facts-brenn-managed-file): offers no way to name a file that the agent
-// has no path to.
 fn facts_file_property() -> Value {
     json!({
         "type": "string",

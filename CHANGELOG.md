@@ -15,7 +15,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   See [docs/facts.md](docs/facts.md).
   - `graf facts apply` adds, changes, confirms and deletes items by ID in one
     batch. If any edit is faulty, nothing changes and every problem is
-    reported.
+    reported. That includes an expiry date typed in square brackets, such as
+    `[20270131]`, which would otherwise end up in the text unnoticed.
   - `graf facts list` filters by age or expiry, `check` validates a list and
     reports its size and expired items, and `renumber` starts the IDs again
     from 1.

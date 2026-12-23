@@ -6,7 +6,6 @@ use std::fmt;
 use chrono::NaiveDate;
 
 /// First line of every list. `{next_id}` stands for the ID counter.
-// TODO(facts-brenn-managed-file): names `graf facts apply` as the way to edit.
 const OPENING_COMMENT: &str = "// Each item: ID, as-of date (YYYYMMDD, last written or confirmed true), optional expiry date (good through that day, then review), text. Lines starting with a space continue the item above. Order means nothing. Next ID: {next_id}. Edit with `graf facts apply` (see `graf facts --help`).";
 
 const NEXT_ID_LABEL: &str = "Next ID:";

@@ -446,7 +446,7 @@ fn help_explains_the_format_and_the_edits() {
     let format = fixture.facts(&["--help"]).ok();
     assert!(format.contains("// Next ID: 46\n12 20261222 "));
     let edits = fixture.facts(&["apply", "--help"]).ok();
-    assert!(edits.contains("\n+ [EXPIRY] TEXT        add an item\n"));
+    assert!(edits.contains("\n+ EXPIRY TEXT        add an item with an expiry\n"));
     assert!(edits.contains("<<'EOF'\n+ "));
 }
 

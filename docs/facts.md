@@ -19,7 +19,7 @@ It works on any file. The file does not have to be in a graf repo.
 45 20261222 20270131 Dishwasher leaks on the long cycle
 ```
 
-- **Item:** `ID DATE [EXPIRY] TEXT`, separated by single spaces.
+- **Item:** `ID DATE TEXT` or `ID DATE EXPIRY TEXT`, separated by single spaces.
 - **Date:** when the item was last written or confirmed true, as `YYYYMMDD`.
   Dates that belong to the fact itself go in the text.
 - **Expiry:** optional. The item is good through that day and needs a review
@@ -67,10 +67,13 @@ markdown file. The tool never creates either, so a mistyped path fails.
 `graf facts apply FILE` reads edits from stdin:
 
 ```
-+ [EXPIRY] TEXT        add an item
-= ID [EXPIRY] [TEXT]   replace expiry, text or both; what you leave out stays
-! ID...                still true: set date to today (+ and = already do)
-- ID...                delete
++ TEXT               add an item
++ EXPIRY TEXT        add an item with an expiry
+= ID TEXT            replace the text; the expiry stays
+= ID EXPIRY          replace the expiry; the text stays
+= ID EXPIRY TEXT     replace both
+! ID...              still true: set date to today (+ and = already do)
+- ID...              delete
 
 More lines of TEXT each start with one space, which is not part of the text.
 EXPIRY is YYYYMMDD, the last day the item holds; 00000000 removes it.

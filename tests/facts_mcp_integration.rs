@@ -102,7 +102,7 @@ fn the_server_describes_both_tools() {
     let tool = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
     let apply = tool("graf_facts_apply");
     let description = apply["description"].as_str().unwrap();
-    assert!(description.contains("\n+ [EXPIRY] TEXT        add an item\n"));
+    assert!(description.contains("\n+ EXPIRY TEXT        add an item with an expiry\n"));
     assert_eq!(
         apply["inputSchema"]["required"],
         json!(["file", "ops", "today"])

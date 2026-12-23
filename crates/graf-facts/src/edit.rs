@@ -12,10 +12,13 @@ use crate::format::{
 
 /// The edit syntax, as shown to whoever writes a batch.
 pub const EDIT_SYNTAX: &str = "\
-+ [EXPIRY] TEXT        add an item
-= ID [EXPIRY] [TEXT]   replace expiry, text or both; what you leave out stays
-! ID...                still true: set date to today (+ and = already do)
-- ID...                delete
++ TEXT               add an item
++ EXPIRY TEXT        add an item with an expiry
+= ID TEXT            replace the text; the expiry stays
+= ID EXPIRY          replace the expiry; the text stays
+= ID EXPIRY TEXT     replace both
+! ID...              still true: set date to today (+ and = already do)
+- ID...              delete
 
 More lines of TEXT each start with one space, which is not part of the text.
 EXPIRY is YYYYMMDD, the last day the item holds; 00000000 removes it.
@@ -315,9 +318,12 @@ impl Reader<'_> {
         }
     }
 
-    /// Splits `[EXPIRY] [TEXT]`, which has no spaces at either end.
+    /// Splits an expiry, a text or both, without spaces at either end.
     fn expiry_and_text(&self, rest: &str) -> Result<(Option<Expiry>, Option<Body>), String> {
         let (token, after) = split_token(rest);
+        if let Some(digits) = bracketed_digits(token) {
+            return Err(format!("write the expiry without the brackets: {digits}"));
+        }
         let (expiry, text) = if is_eight_digits(token) {
             let text = after.trim_start_matches(' ');
             if is_eight_digits(split_token(text).0) {
@@ -346,6 +352,12 @@ impl Reader<'_> {
         }
         Ok(Expiry(Some(date)))
     }
+}
+
+/// The digits of an expiry typed in square brackets.
+fn bracketed_digits(token: &str) -> Option<&str> {
+    let inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    is_eight_digits(inner).then_some(inner)
 }
 
 fn is_number(token: &str) -> bool {
@@ -760,6 +772,18 @@ Nothing should be booked before the damp is looked at.";
                 "= 7 \t20270131 Leak",
                 "text cannot start with an 8-digit number; an expiry is followed by a space",
             ),
+            (
+                "+ [20270110] Leak",
+                "write the expiry without the brackets: 20270110",
+            ),
+            (
+                "= 12 [20270110]",
+                "write the expiry without the brackets: 20270110",
+            ),
+            (
+                "= 12 [00000000] Leak",
+                "write the expiry without the brackets: 00000000",
+            ),
             ("+", "no text"),
             ("+ 20270131", "no text"),
             ("= 7", "\"= 7\" gives no new expiry or text"),
@@ -788,6 +812,18 @@ Nothing should be booked before the damp is looked at.";
             let ops = format!("{ops}\n more\n\n and more\n");
             assert_eq!(rejections(&ops), [format!("line 1: {message}")], "{ops:?}");
         }
+    }
+
+    #[test]
+    fn the_syntax_shows_nothing_in_square_brackets() {
+        assert!(!EDIT_SYNTAX.contains('['));
+    }
+
+    #[test]
+    fn other_text_in_brackets_is_text() {
+        let (facts, _) = apply("+ [draft] Leak\n= 12 [2027] Leak\n");
+        assert_eq!(facts.items().last().unwrap().text, "[draft] Leak");
+        assert_eq!(item(&facts, 12).text, "[2027] Leak");
     }
 
     #[test]

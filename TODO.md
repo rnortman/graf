@@ -49,36 +49,6 @@ warnings predate this work. Fixing means adding `--all-targets` to the clippy
 target and burning down the existing test-code warnings — a project-wide
 lint-gate policy change, separate from any feature work.
 
-## `facts-brenn-managed-file`
-
-`graf facts apply`, `graf_facts_apply` and `graf_facts_check` all need the
-path of a facts file. Brenn is to maintain a facts file of its own, holding a
-conversation's context, to which the agent may have no path. That file must be
-editable through the facts tooling, by a handle or as the default when no file
-is given. The user's words, where "it" is the context file:
-
-> If it's not in their own repo, we can use a special filename/handle in the
-> tools to indicate the brenn-managed context (or that could be the default if
-> no file provided).
-
-Two routes are open: graf's tools accept the handle and something behind them
-reaches Brenn's file, or Brenn offers a tool of its own built on the
-`graf-facts` library.
-
-Two more requirements hold on either route. They come from the facts design and
-its review, not from the user's words:
-
-- The opening comment says "Edit with `graf facts apply`". That must be true
-  for such a file, or the comment must be changed for it.
-- An agent must be able to make the edit when nobody is there to approve a
-  tool call.
-
-Done when an agent without a path to the file can edit it under both
-requirements. If Brenn's own tool provides that, graf's `file` parameter stays
-as it is, and this entry and its comments are removed.
-
-Deferred because there is no Brenn-managed file yet.
-
 ## `frozen-series-effective-date`
 
 `EFF_DATE` in `src/db.rs` resolves an item's effective date as
