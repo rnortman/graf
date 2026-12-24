@@ -25,11 +25,12 @@ It works on any file. The file does not have to be in a graf repo.
   not change it. Items that have gone unused for long are the first candidates
   for shortening or deleting. Dates that belong to the fact itself go in the
   text, also the day on which it was true, if that matters.
-- **Expiry:** optional, and any real date. The item is good through that day and
-  needs a review after it. Nothing is deleted automatically.
+- **Expiry:** optional, and any real date, as `YYYYMMDD`. The item is good
+  through that day and needs a review after it. Nothing is deleted
+  automatically.
 - **Text:** cannot start with an 8-digit number, which would read as an expiry.
-- **More lines of text** start with one space, which is not part of the text.
-  Further indentation is.
+- **More lines of text** (continuation lines) start with one space, which is not
+  part of the text. Further indentation is.
 - **Blank lines** belong to an item if more of its text follows. Others are
   dropped at the next edit.
 - **Opening comment:** the first line starts with `// facts v1.` and contains
@@ -70,17 +71,15 @@ markdown file. The tool never creates either, so a mistyped path fails.
 `graf facts apply FILE` reads edits from stdin:
 
 ```
-+ TEXT               add an item
-+ EXPIRY TEXT        add an item with an expiry
-= ID TEXT            replace the text; the expiry stays
-= ID EXPIRY          replace the expiry; the text stays
-= ID EXPIRY TEXT     replace both
-! ID...              used in this session: set the last-used date to today
-- ID...              delete
++ TEXT  add an item
++ EXPIRY TEXT  add an item with an expiry (sets last-used to today)
+= ID TEXT  replace text; dates unchanged
+= ID EXPIRY  replace expiry
+= ID EXPIRY TEXT  replace both
+! ID...  used in this session: set last-used to today
+- ID...  delete
 
-More lines of TEXT each start with one space, which is not part of the text.
-EXPIRY is YYYYMMDD, the last day the item holds; 00000000 removes it.
-An item's first date is its last-used date, not an expiry: + sets it, = leaves it.
+Delete EXPIRY by setting to 00000000.
 If it matters when a fact was true, say so in its text.
 An ID can be in a ! line and also in one = or - line.
 IDs and "Next ID" are kept by the tool.
@@ -99,10 +98,6 @@ EOF
 ```
 
 ```
-+46 expires 20270115, 1 line: Wifi for guests is on the fridge
-=12 text now 2 lines: Garage door fixed on Dec 20....
-!31 used 20261223: Deck rebuild: on hold until spring → kb/deck.md
--45 deleted: Dishwasher leaks on the long cycle
 file now has 3 items, 179 characters
 ```
 
@@ -110,13 +105,14 @@ file now has 3 items, 179 characters
 - `=` with text replaces all of the item's text.
 - A batch can have one `=` or `-` for each item, and `!` beside it. An item that
   is both marked and deleted is deleted.
-- An expiry can be any real date. If it is today or past, the report says so:
-  `expires today (20261223)`, `now expired 20260612`. If you did not mean to set
-  one, `= 45 00000000` removes it.
+- An 8-digit number after `+` or `= ID` is an expiry, never the last-used date.
+  If you did not mean to set one, `= 45 00000000` removes it.
+- The answer to a batch is only the list's new size. `graf facts list` shows the
+  items, with the IDs of new ones.
 - **`--today`** is the user's local date. Without it, the date comes from the
-  machine's clock and `GRAF_USER_TZ`, and the output says which date was
-  assumed if an edit or its report depends on it. Agents should pass it, because
-  a server's time zone can be wrong for the user.
+  machine's clock and `GRAF_USER_TZ`, and the output also says which date was
+  assumed. Agents should pass it, because a server's time zone can be wrong for
+  the user.
 
 Simultaneous `graf facts` edits wait for each other. Nothing else takes part in
 this: if an editor, `graf fix`, or a graf command that changes a task rewrites

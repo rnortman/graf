@@ -10,5 +10,5 @@ pub mod file;
 pub mod format;
 pub mod markdown;
 
-pub use edit::{Change, ChangeKind, EDIT_SYNTAX, summarize};
+pub use edit::{EDIT_EXAMPLE, EDIT_SYNTAX};
 pub use format::{Facts, Item, LineError, format_date};

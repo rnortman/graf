@@ -1,150 +1,65 @@
 //! Batches of edits: the grammar, applying one, and renumbering.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 
 use chrono::{Datelike, NaiveDate};
 
 use crate::format::{
     Body, Facts, Item, Line, LineError, check_text_start, excerpt, find_carriage_return,
-    format_date, is_eight_digits, numbered_lines, parse_date, parse_id, split_token,
+    is_eight_digits, numbered_lines, parse_date, parse_id, split_token,
 };
 
 /// The edit syntax, as shown to whoever writes a batch.
 pub const EDIT_SYNTAX: &str = "\
-+ TEXT               add an item
-+ EXPIRY TEXT        add an item with an expiry
-= ID TEXT            replace the text; the expiry stays
-= ID EXPIRY          replace the expiry; the text stays
-= ID EXPIRY TEXT     replace both
-! ID...              used in this session: set the last-used date to today
-- ID...              delete
++ TEXT  add an item
++ EXPIRY TEXT  add an item with an expiry (sets last-used to today)
+= ID TEXT  replace text; dates unchanged
+= ID EXPIRY  replace expiry
+= ID EXPIRY TEXT  replace both
+! ID...  used in this session: set last-used to today
+- ID...  delete
 
-More lines of TEXT each start with one space, which is not part of the text.
-EXPIRY is YYYYMMDD, the last day the item holds; 00000000 removes it.
-An item's first date is its last-used date, not an expiry: + sets it, = leaves it.
+Delete EXPIRY by setting to 00000000.
 If it matters when a fact was true, say so in its text.
 An ID can be in a ! line and also in one = or - line.
 IDs and \"Next ID\" are kept by the tool.
 ";
 
+/// A batch in [`EDIT_SYNTAX`], with a list before and after it.
+pub const EDIT_EXAMPLE: &str = "\
+Before:
+
+// facts v1. Each item: ID, last-used date, optional expiry date, text. Continuation lines start with space. Next ID: 5.
+1 20261201 20270115 Garage door sticks in the cold
+ - remote battery replaced, no help
+2 20261110 Guest wifi password is on the fridge
+3 20261018 20261231 Plumber is Sam
+4 20261103 Furnace filters ordered
+
+Edits on 2026-12-26:
+
++ Dishwasher leaks on the long cycle
++ 20270110 Vet visit for Olive on Jan 8
+ - bring the vaccination card
+= 1 00000000 Garage door fixed on Dec 20
+= 2 Guest wifi password is in the hall drawer
+= 3 20270401
+! 1 2
+- 4
+
+After:
+
+// facts v1. Each item: ID, last-used date, optional expiry date, text. Continuation lines start with space. Next ID: 7.
+1 20261226 Garage door fixed on Dec 20
+2 20261226 Guest wifi password is in the hall drawer
+3 20261018 20270401 Plumber is Sam
+5 20261226 Dishwasher leaks on the long cycle
+6 20261226 20270110 Vet visit for Olive on Jan 8
+ - bring the vaccination card
+";
+
 /// Written in place of an expiry to remove it.
 const NO_EXPIRY: &str = "00000000";
-
-/// What one edit did to one item. Displays as one line of output.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Change {
-    pub id: u32,
-    pub kind: ChangeKind,
-    /// The day of the edit: the last-used date that `+` and `!` set, and what
-    /// tells an expiry in the future from others.
-    pub today: NaiveDate,
-    /// The start of the item's text: the new text, or the deleted one.
-    pub summary: String,
-}
-
-/// The effect of an edit, with the values it set.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChangeKind {
-    Added {
-        expiry: Option<NaiveDate>,
-        lines: usize,
-    },
-    /// At least one of the two is `Some`.
-    Replaced {
-        /// The new expiry, if it changed; `Some(None)` if it was removed.
-        expiry: Option<Option<NaiveDate>>,
-        /// The new number of text lines, if the text changed.
-        lines: Option<usize>,
-    },
-    /// A `=` that gave the values the item already had.
-    Unchanged,
-    /// The last-used date is now [`Change::today`].
-    Used,
-    Deleted,
-}
-
-impl Change {
-    /// Whether [`Change::today`] had a part in the edit or its description: as
-    /// the item's last-used date, or in how a new expiry is worded.
-    pub fn uses_today(&self) -> bool {
-        matches!(
-            self.kind,
-            ChangeKind::Added { .. }
-                | ChangeKind::Used
-                | ChangeKind::Replaced {
-                    expiry: Some(Some(_)),
-                    ..
-                }
-        )
-    }
-
-    fn describe_expiry(&self, expiry: NaiveDate) -> String {
-        let date = format_date(expiry);
-        match expiry.cmp(&self.today) {
-            Ordering::Less => format!("expired {date}"),
-            Ordering::Equal => format!("expires today ({date})"),
-            Ordering::Greater => format!("expires {date}"),
-        }
-    }
-}
-
-impl fmt::Display for Change {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let id = self.id;
-        match &self.kind {
-            ChangeKind::Added { expiry, lines } => {
-                write!(f, "+{id} ")?;
-                if let Some(expiry) = expiry {
-                    write!(f, "{}, ", self.describe_expiry(*expiry))?;
-                }
-                write!(f, "{}", count_lines(*lines))?;
-            }
-            ChangeKind::Replaced { expiry, lines } => {
-                let expiry = expiry.map(|expiry| match expiry {
-                    Some(expiry) => format!("now {}", self.describe_expiry(expiry)),
-                    None => "now has no expiry".to_string(),
-                });
-                let text = lines.map(|lines| format!("text now {}", count_lines(lines)));
-                let parts: Vec<String> = expiry.into_iter().chain(text).collect();
-                write!(f, "={id} {}", parts.join(", "))?;
-            }
-            ChangeKind::Unchanged => write!(f, "={id} unchanged")?,
-            ChangeKind::Used => write!(f, "!{id} used {}", format_date(self.today))?,
-            ChangeKind::Deleted => write!(f, "-{id} deleted")?,
-        }
-        write!(f, ": {}", self.summary)
-    }
-}
-
-fn count_lines(lines: usize) -> String {
-    let plural = if lines == 1 { "" } else { "s" };
-    format!("{lines} line{plural}")
-}
-
-/// The first line's first 8 words, at most 60 characters in all, ending in
-/// `...` if anything was left out.
-pub fn summarize(text: &str) -> String {
-    const WORDS: usize = 8;
-    const CHARS: usize = 60;
-    const MARK: &str = "...";
-
-    let (first_line, more_lines) = match text.split_once('\n') {
-        Some((first, _)) => (first, true),
-        None => (text, false),
-    };
-    let mut words = first_line.split_whitespace();
-    let start = words.by_ref().take(WORDS).collect::<Vec<_>>().join(" ");
-    let complete = !more_lines && words.next().is_none();
-    let length = start.chars().count();
-    if complete && length <= CHARS {
-        return start;
-    }
-    let room = CHARS - MARK.len();
-    let kept: String = start.chars().take(room).collect();
-    format!("{}{MARK}", kept.trim_end())
-}
 
 /// A new expiry as given in an edit; `Expiry(None)` removes it.
 #[derive(Clone, Copy)]
@@ -324,20 +239,16 @@ impl Reader<'_> {
     }
 }
 
-/// Leaves out the `!` edits without an effect of their own: repeated ones, and
-/// those of items that the batch deletes.
-fn without_idle_marks(mut edits: Vec<Edit>) -> Vec<Edit> {
-    let mut done: HashSet<u32> = edits
+/// Leaves out the `!` edits of items that the batch deletes.
+fn without_pointless_marks(mut edits: Vec<Edit>) -> Vec<Edit> {
+    let deleted: HashSet<u32> = edits
         .iter()
         .filter_map(|edit| match edit {
             Edit::Delete { id } => Some(*id),
             _ => None,
         })
         .collect();
-    edits.retain(|edit| match edit {
-        Edit::Use { id } => done.insert(*id),
-        _ => true,
-    });
+    edits.retain(|edit| !matches!(edit, Edit::Use { id } if deleted.contains(id)));
     edits
 }
 
@@ -381,11 +292,7 @@ fn is_number(token: &str) -> bool {
 impl Facts {
     /// Applies a batch written in [`EDIT_SYNTAX`], completely or not at all.
     /// `today` becomes the last-used date of every item added or marked as used.
-    pub fn apply(
-        &self,
-        ops: &str,
-        today: NaiveDate,
-    ) -> Result<(Facts, Vec<Change>), Vec<LineError>> {
+    pub fn apply(&self, ops: &str, today: NaiveDate) -> Result<Facts, Vec<LineError>> {
         if !(0..=9999).contains(&today.year()) {
             return Err(vec![LineError::general(format!(
                 "today ({today}) does not fit YYYYMMDD"
@@ -415,85 +322,41 @@ impl Facts {
         }
 
         let mut facts = self.clone();
-        let changes = without_idle_marks(edits)
-            .into_iter()
-            .map(|edit| facts.make(edit, today))
-            .collect();
-        Ok((facts, changes))
+        for edit in without_pointless_marks(edits) {
+            facts.make(edit, today);
+        }
+        Ok(facts)
     }
 
     /// Carries out an edit that [`Reader`] accepted.
-    fn make(&mut self, edit: Edit, today: NaiveDate) -> Change {
+    fn make(&mut self, edit: Edit, today: NaiveDate) {
         match edit {
             Edit::Add { expiry, text } => {
-                let id = self.next_id;
-                self.next_id += 1;
-                let text = text.into_text();
-                let change = Change {
-                    id,
-                    kind: ChangeKind::Added {
-                        expiry,
-                        lines: text.split('\n').count(),
-                    },
-                    today,
-                    summary: summarize(&text),
-                };
                 self.items.push(Item {
-                    id,
+                    id: self.next_id,
                     last_used: today,
                     expiry,
-                    text,
+                    text: text.into_text(),
                 });
-                change
+                self.next_id += 1;
             }
             Edit::Replace { id, expiry, text } => {
                 let index = self.index_of(id);
                 let item = &mut self.items[index];
-                let new_expiry = expiry
-                    .map(|Expiry(date)| date)
-                    .filter(|date| *date != item.expiry);
-                if let Some(date) = new_expiry {
+                if let Some(Expiry(date)) = expiry {
                     item.expiry = date;
                 }
-                let new_text = text.map(Body::into_text).filter(|text| *text != item.text);
-                let lines = new_text.as_ref().map(|text| text.split('\n').count());
-                if let Some(text) = new_text {
-                    item.text = text;
-                }
-                let kind = if new_expiry.is_none() && lines.is_none() {
-                    ChangeKind::Unchanged
-                } else {
-                    ChangeKind::Replaced {
-                        expiry: new_expiry,
-                        lines,
-                    }
-                };
-                Change {
-                    id,
-                    kind,
-                    today,
-                    summary: summarize(&item.text),
+                if let Some(text) = text {
+                    item.text = text.into_text();
                 }
             }
             Edit::Use { id } => {
                 let index = self.index_of(id);
                 self.items[index].last_used = today;
-                Change {
-                    id,
-                    kind: ChangeKind::Used,
-                    today,
-                    summary: summarize(&self.items[index].text),
-                }
             }
             Edit::Delete { id } => {
                 let index = self.index_of(id);
-                let item = self.items.remove(index);
-                Change {
-                    id,
-                    kind: ChangeKind::Deleted,
-                    today,
-                    summary: summarize(&item.text),
-                }
+                self.items.remove(index);
             }
         }
     }
@@ -577,10 +440,10 @@ Nothing should be booked before the damp is looked at.";
     }
 
     /// Applies to the sample, checking that the result can be read back.
-    fn apply(ops: &str) -> (Facts, Vec<String>) {
-        let (facts, changes) = sample().apply(ops, day(TODAY)).unwrap();
+    fn apply(ops: &str) -> Facts {
+        let facts = sample().apply(ops, day(TODAY)).unwrap();
         assert_eq!(Facts::parse(&facts.render()).unwrap(), facts);
-        (facts, changes.iter().map(ToString::to_string).collect())
+        facts
     }
 
     fn rejections(ops: &str) -> Vec<String> {
@@ -604,25 +467,13 @@ Nothing should be booked before the damp is looked at.";
 
     #[test]
     fn a_batch_of_every_operation() {
-        let (facts, output) = apply(
+        let facts = apply(
             "+ 20270131 Dishwasher leaks on the long cycle; Sam can come Jan 5\n\
              = 12 00000000 Garage door fixed on Dec 20.\n - it was the capacitor\n - spare in the cabinet\n\
              - 40\n\
              ! 18 7\n\
              = 26 20270401\n\
              + Deck rebuild\n",
-        );
-        assert_eq!(
-            output,
-            [
-                "+45 expires 20270131, 1 line: Dishwasher leaks on the long cycle; Sam can...",
-                "=12 now has no expiry, text now 3 lines: Garage door fixed on Dec 20....",
-                "-40 deleted: Furnace filters: one box arrived crushed, replacement pro...",
-                "!18 used 20261222: Wifi for guests is \"birchhouse\", password on the...",
-                "!7 used 20261222: Dana is staying with us from Dec 27...",
-                "=26 now expires 20270401: Olive gets the new kibble, half portions",
-                "+46 1 line: Deck rebuild",
-            ]
         );
         assert_eq!(
             facts.render().split_once('\n').unwrap().1,
@@ -642,39 +493,22 @@ Nothing should be booked before the damp is looked at.";
 
     #[test]
     fn replacing_one_part_keeps_the_other() {
-        let (facts, output) = apply("= 12 20270301\n= 26 Kibble is permanent\n");
+        let facts = apply("= 12 20270301\n= 26 Kibble is permanent\n");
         assert_eq!(item(&facts, 12).text, item(&sample(), 12).text);
         assert_eq!(item(&facts, 12).expiry, Some(day("20270301")));
         assert_eq!(item(&facts, 26).expiry, Some(day("20261222")));
-        assert_eq!(
-            output,
-            [
-                "=12 now expires 20270301: Garage door sticks in the cold....",
-                "=26 text now 1 line: Kibble is permanent",
-            ]
-        );
+        assert_eq!(item(&facts, 26).text, "Kibble is permanent");
     }
 
     #[test]
     fn replacing_with_the_values_already_there_changes_nothing() {
-        let (facts, output) =
-            apply("= 18 00000000\n= 7 Dana is staying with us from Dec 27 to Jan 3\n");
-        assert_eq!(
-            output,
-            [
-                "=18 unchanged: Wifi for guests is \"birchhouse\", password on the...",
-                "=7 unchanged: Dana is staying with us from Dec 27...",
-            ]
-        );
-        assert_eq!(facts, sample());
-        let (_, output) = apply("= 12 20270115 Garage door\n");
-        assert_eq!(output, ["=12 text now 1 line: Garage door"]);
+        let ops = "= 18 00000000\n= 7 Dana is staying with us from Dec 27 to Jan 3\n";
+        assert_eq!(apply(ops), sample());
     }
 
     #[test]
     fn spacing_between_tokens_is_free() {
-        let (facts, _) =
-            apply("+20270131   Leak  \n=  12   00000000   Fixed  it \n!18   7\n-  40 \n");
+        let facts = apply("+20270131   Leak  \n=  12   00000000   Fixed  it \n!18   7\n-  40 \n");
         assert_eq!(item(&facts, 45).text, "Leak");
         assert_eq!(item(&facts, 45).expiry, Some(day("20270131")));
         assert_eq!(item(&facts, 12).text, "Fixed  it");
@@ -683,9 +517,9 @@ Nothing should be booked before the damp is looked at.";
 
     #[test]
     fn removing_an_expiry_while_adding_is_harmless() {
-        let (facts, output) = apply("+ 00000000 Leak\n");
+        let facts = apply("+ 00000000 Leak\n");
         assert_eq!(item(&facts, 45).expiry, None);
-        assert_eq!(output, ["+45 1 line: Leak"]);
+        assert_eq!(item(&facts, 45).text, "Leak");
     }
 
     #[test]
@@ -697,7 +531,7 @@ Nothing should be booked before the damp is looked at.";
                 as_edit(PYTHON, blank),
                 as_edit(PROSE, blank).trim_start(),
             );
-            let (facts, output) = apply(&ops);
+            let facts = apply(&ops);
             let reread = Facts::parse(&facts.render()).unwrap();
             assert_eq!(
                 item(&reread, 45).text,
@@ -708,21 +542,13 @@ Nothing should be booked before the damp is looked at.";
                 format!("Overdue filter function:\n{PYTHON}")
             );
             assert_eq!(item(&reread, 47).text, PROSE);
-            assert_eq!(
-                output,
-                [
-                    "+45 12 lines: Porch light config:...",
-                    "+46 8 lines: Overdue filter function:...",
-                    "+47 5 lines: Kitchen repaint is on hold. We both liked...",
-                ]
-            );
         }
     }
 
     #[test]
     fn untouched_items_and_the_original_do_not_change() {
         let before = sample();
-        let (after, _) = apply("- 40\n+ New\n");
+        let after = apply("- 40\n+ New\n");
         for id in [12, 18, 7, 26] {
             assert_eq!(item(&after, id), item(&before, id));
         }
@@ -731,19 +557,19 @@ Nothing should be booked before the damp is looked at.";
 
     #[test]
     fn deleted_ids_are_never_reused() {
-        let (facts, _) = sample().apply("+ a\n", day(TODAY)).unwrap();
-        let (facts, _) = facts.apply("- 45\n", day(TODAY)).unwrap();
-        let (facts, changes) = Facts::parse(&facts.render())
+        let facts = sample().apply("+ a\n", day(TODAY)).unwrap();
+        let facts = facts.apply("- 45\n", day(TODAY)).unwrap();
+        let facts = Facts::parse(&facts.render())
             .unwrap()
             .apply("+ b\n", day(TODAY))
             .unwrap();
-        assert_eq!(changes[0].id, 46);
+        assert_eq!(facts.items().last().unwrap().id, 46);
         assert_eq!(facts.next_id(), 47);
     }
 
     #[test]
     fn an_expired_item_can_be_reworded_and_marked_as_used() {
-        let (facts, output) = apply("= 40 Filters arrived\n! 40\n");
+        let facts = apply("= 40 Filters arrived\n! 40\n");
         let expected = Item {
             id: 40,
             last_used: day(TODAY),
@@ -751,36 +577,20 @@ Nothing should be booked before the damp is looked at.";
             text: "Filters arrived".to_string(),
         };
         assert_eq!(item(&facts, 40), &expected);
-        assert_eq!(
-            output,
-            [
-                "=40 text now 1 line: Filters arrived",
-                "!40 used 20261222: Filters arrived",
-            ]
-        );
     }
 
     #[test]
-    fn an_expiry_that_is_not_in_the_future_is_set_and_named() {
+    fn an_expiry_can_be_today_or_earlier() {
         // 20260930 is the last-used date of item 18.
-        let (facts, output) = apply(
-            "+ 20261222 a\n+ 20261221 b\n+ 20261223 c\n\
-             = 18 20260930\n= 7 20261222\n= 12 20260612 d\n= 26 20261221 e\n",
-        );
-        assert_eq!(
-            output,
-            [
-                "+45 expires today (20261222), 1 line: a",
-                "+46 expired 20261221, 1 line: b",
-                "+47 expires 20261223, 1 line: c",
-                "=18 now expired 20260930: Wifi for guests is \"birchhouse\", password on the...",
-                "=7 now expires today (20261222): Dana is staying with us from Dec 27...",
-                "=12 now expired 20260612, text now 1 line: d",
-                "=26 now expired 20261221, text now 1 line: e",
-            ]
-        );
-        assert_eq!(item(&facts, 18).expiry, Some(day("20260930")));
-        assert_eq!(item(&facts, 45).expiry, Some(day("20261222")));
+        let facts = apply("+ 20261222 a\n+ 20261221 b\n= 18 20260930\n= 12 20260612 d\n");
+        for (id, expiry) in [
+            (45, "20261222"),
+            (46, "20261221"),
+            (18, "20260930"),
+            (12, "20260612"),
+        ] {
+            assert_eq!(item(&facts, id).expiry, Some(day(expiry)));
+        }
     }
 
     #[test]
@@ -846,13 +656,28 @@ Nothing should be booked before the damp is looked at.";
     }
 
     #[test]
-    fn the_syntax_shows_nothing_in_square_brackets() {
+    fn the_syntax_shows_no_square_brackets_and_no_columns() {
         assert!(!EDIT_SYNTAX.contains('['));
+        assert!(!EDIT_SYNTAX.contains("   "));
+    }
+
+    #[test]
+    fn the_example_is_what_the_batch_does() {
+        let (before, rest) = EDIT_EXAMPLE
+            .strip_prefix("Before:\n\n")
+            .and_then(|rest| rest.split_once("\nEdits on "))
+            .unwrap();
+        let (date, rest) = rest.split_once(":\n\n").unwrap();
+        let (ops, after) = rest.split_once("\nAfter:\n\n").unwrap();
+        let list = Facts::parse(before).unwrap();
+        assert_eq!(list.render(), before);
+        let edited = list.apply(ops, date.parse().unwrap()).unwrap();
+        assert_eq!(edited.render(), after);
     }
 
     #[test]
     fn other_text_in_brackets_is_text() {
-        let (facts, _) = apply("+ [draft] Leak\n= 12 [2027] Leak\n");
+        let facts = apply("+ [draft] Leak\n= 12 [2027] Leak\n");
         assert_eq!(facts.items().last().unwrap().text, "[draft] Leak");
         assert_eq!(item(&facts, 12).text, "[2027] Leak");
     }
@@ -871,37 +696,25 @@ Nothing should be booked before the damp is looked at.";
 
     #[test]
     fn an_item_can_be_replaced_and_marked_as_used() {
-        let used = "!18 used 20261222: ";
-        for (ops, mark) in [("= 18 New\n! 18\n", 1), ("! 18\n= 18 New\n", 0)] {
-            let (facts, output) = apply(ops);
+        for ops in ["= 18 New\n! 18\n", "! 18\n= 18 New\n"] {
+            let facts = apply(ops);
             assert_eq!(item(&facts, 18).text, "New");
             assert_eq!(item(&facts, 18).last_used, day(TODAY));
-            assert_eq!(output.len(), 2, "{output:?}");
-            assert!(output[mark].starts_with(used), "{output:?}");
-            assert_eq!(output[1 - mark], "=18 text now 1 line: New");
         }
     }
 
     #[test]
     fn deleting_an_item_makes_its_mark_pointless() {
         for ops in ["- 18\n! 7 18\n", "! 18 7\n- 18\n"] {
-            let (facts, output) = apply(ops);
+            let facts = apply(ops);
             assert!(facts.items().iter().all(|item| item.id != 18));
-            assert_eq!(output.len(), 2, "{output:?}");
-            for start in ["-18 deleted: ", "!7 used "] {
-                assert!(output.iter().any(|line| line.starts_with(start)));
-            }
+            assert_eq!(item(&facts, 7).last_used, day(TODAY));
         }
     }
 
     #[test]
-    fn marking_an_item_twice_counts_once() {
-        let (_, output) = apply("! 18 7 18\n! 7\n");
-        let ids: Vec<&str> = output
-            .iter()
-            .map(|line| line.split_once(' ').unwrap().0)
-            .collect();
-        assert_eq!(ids, ["!18", "!7"]);
+    fn an_item_can_be_marked_twice() {
+        assert_eq!(apply("! 18 7 18\n! 7\n"), apply("! 18 7\n"));
     }
 
     #[test]
@@ -914,7 +727,7 @@ Nothing should be booked before the damp is looked at.";
 
     #[test]
     fn a_mark_can_set_an_earlier_date() {
-        let (facts, _) = sample().apply("! 12\n", day("20260101")).unwrap();
+        let facts = sample().apply("! 12\n", day("20260101")).unwrap();
         assert_eq!(item(&facts, 12).last_used, day("20260101"));
     }
 
@@ -966,8 +779,11 @@ Nothing should be booked before the damp is looked at.";
     #[test]
     fn ids_run_out_before_the_counter_overflows() {
         let full = Facts::parse("// facts v1. Next ID: 4294967294\n").unwrap();
-        let (facts, changes) = full.apply("+ last\n", day(TODAY)).unwrap();
-        assert_eq!((changes[0].id, facts.next_id()), (u32::MAX - 1, u32::MAX));
+        let facts = full.apply("+ last\n", day(TODAY)).unwrap();
+        assert_eq!(
+            (facts.items()[0].id, facts.next_id()),
+            (u32::MAX - 1, u32::MAX)
+        );
         assert_eq!(Facts::parse(&facts.render()).unwrap(), facts);
         assert_eq!(
             full.apply("+ last\n+ one too many\n", day(TODAY)),
@@ -989,32 +805,13 @@ Nothing should be booked before the damp is looked at.";
     #[test]
     fn only_adding_and_marking_set_the_date() {
         let ops = "+ a\n= 7 b\n= 12 20270301\n= 26 00000000 c\n! 18\n- 40\n";
-        let (facts, _) = sample().apply(ops, day(TODAY)).unwrap();
+        let facts = sample().apply(ops, day(TODAY)).unwrap();
         for id in [7, 12, 26] {
             assert_eq!(item(&facts, id).last_used, item(&sample(), id).last_used);
         }
         for id in [18, 45] {
             assert_eq!(item(&facts, id).last_used, day(TODAY));
         }
-    }
-
-    #[test]
-    fn a_change_uses_today_for_a_last_used_date_or_a_new_expiry() {
-        let ops = "+ a\n= 7 b\n= 12 20270301\n= 26 00000000 c\n! 18\n- 40\n";
-        let (_, changes) = sample().apply(ops, day(TODAY)).unwrap();
-        let uses: Vec<bool> = changes.iter().map(Change::uses_today).collect();
-        assert_eq!(uses, [true, false, true, false, true, false]);
-    }
-
-    #[test]
-    fn summaries_are_short_and_marked() {
-        assert_eq!(summarize("one two"), "one two");
-        assert_eq!(summarize("1 2 3 4 5 6 7 8"), "1 2 3 4 5 6 7 8");
-        assert_eq!(summarize("1 2 3 4 5 6 7 8 9"), "1 2 3 4 5 6 7 8...");
-        assert_eq!(summarize("one\ntwo"), "one...");
-        assert_eq!(summarize(&"é".repeat(60)), "é".repeat(60));
-        let cut = summarize(&"é".repeat(61));
-        assert_eq!(cut, format!("{}...", "é".repeat(57)));
     }
 
     #[test]

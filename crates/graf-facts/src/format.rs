@@ -10,7 +10,7 @@ const VERSION: &str = "1";
 
 /// First line of every list. `{version}` stands for [`VERSION`] and `{next_id}`
 /// for the ID counter.
-const OPENING_COMMENT: &str = "// facts v{version}. Each item: ID, last-used date (YYYYMMDD), optional expiry date (good through that day, then review), text. Lines starting with a space continue the item above. Order means nothing. Next ID: {next_id}. Edit with `graf facts apply` (see `graf facts --help`).";
+const OPENING_COMMENT: &str = "// facts v{version}. Each item: ID, last-used date, optional expiry date, text. Continuation lines start with space. Next ID: {next_id}.";
 
 const NEXT_ID_LABEL: &str = "Next ID:";
 
@@ -565,9 +565,23 @@ mod tests {
         let facts = Facts::parse(&list(46, "")).unwrap();
         assert_eq!(
             facts.render(),
-            "// facts v1. Each item: ID, last-used date (YYYYMMDD), optional expiry date (good through that day, then review), text. Lines starting with a space continue the item above. Order means nothing. Next ID: 46. Edit with `graf facts apply` (see `graf facts --help`).\n"
+            "// facts v1. Each item: ID, last-used date, optional expiry date, text. Continuation lines start with space. Next ID: 46.\n"
         );
         assert_eq!(Facts::parse(&facts.render()).unwrap(), facts);
+    }
+
+    #[test]
+    fn a_list_with_another_explanation_is_written_with_the_current_one() {
+        let items = "1 20260101 a\n";
+        let old = "// facts v1. Each item: ID, last-used date (YYYYMMDD), optional expiry date (good through that day, then review), text. Lines starting with a space continue the item above. Order means nothing. Next ID: 3. Edit with `graf facts apply` (see `graf facts --help`).";
+        let facts = Facts::parse(&format!("{old}\n{items}")).unwrap();
+        assert_eq!(facts, Facts::parse(&list(3, items)).unwrap());
+        assert_eq!(
+            facts.render(),
+            format!(
+                "// facts v1. Each item: ID, last-used date, optional expiry date, text. Continuation lines start with space. Next ID: 3.\n{items}"
+            )
+        );
     }
 
     #[test]

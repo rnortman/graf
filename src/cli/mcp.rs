@@ -12,7 +12,7 @@ use graf::frontmatter::{Effort, Recurrence, Status};
 use graf::lint::{self, LintOptions};
 use graf::manifest::AppManifest;
 use graf::todo::{self, AddOptions, DoneOptions, ReorderOptions, ScheduleOptions};
-use graf_facts::EDIT_SYNTAX;
+use graf_facts::{EDIT_EXAMPLE, EDIT_SYNTAX};
 
 use super::{ResolvedRepo, facts};
 
@@ -1128,22 +1128,21 @@ file or put an empty ```facts block in a markdown file.
 
 Edits, for `ops`:
 
-{EDIT_SYNTAX}"
+{EDIT_SYNTAX}
+{EDIT_EXAMPLE}"
     )
 });
 
 struct FactsApplyTool;
 
 impl FactsApplyTool {
-    fn apply(args: &Value) -> Result<Vec<String>> {
+    fn apply(args: &Value) -> Result<String> {
         let path = facts_file(args)?;
         let block = optional_string(args, "block")?;
         let ops = required_string(args, "ops")?;
         let today = facts_today(args)?;
         let applied = graf_facts::file::apply(&path, block, ops, today)?;
-        let mut lines: Vec<String> = applied.changes.iter().map(ToString::to_string).collect();
-        lines.push(facts::new_size(&applied));
-        Ok(lines)
+        Ok(facts::new_size(&applied))
     }
 }
 
@@ -1163,7 +1162,7 @@ impl Tool for FactsApplyTool {
                 "file": facts_file_property(),
                 "ops": {
                     "type": "string",
-                    "description": "The edits, one after another, each on a new line"
+                    "description": "Edits, each on a new line"
                 },
                 "today": today_property(),
                 "block": {
@@ -1178,8 +1177,8 @@ impl Tool for FactsApplyTool {
     // The outermost message must hold the error's whole text: the client may be
     // shown nothing else.
     fn call(&self, args: Value) -> Result<Value> {
-        let lines = Self::apply(&args).map_err(|error| anyhow!("nothing changed\n{error:#}"))?;
-        Ok(json!(lines))
+        let size = Self::apply(&args).map_err(|error| anyhow!("nothing changed\n{error:#}"))?;
+        Ok(json!([size]))
     }
 }
 

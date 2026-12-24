@@ -108,27 +108,11 @@ impl Fixture {
     }
 }
 
-/// Splits off the last line, which ends in a size.
-fn before_size<'a>(output: &'a str, size: &str) -> &'a str {
-    let start = output.trim_end().rfind('\n').map_or(0, |index| index + 1);
-    let (before, last) = output.split_at(start);
-    assert!(last.starts_with(size), "{last}");
-    assert!(last.ends_with(" characters\n"), "{last}");
-    before
-}
-
 #[test]
-fn apply_edits_the_file_and_reports_each_edit() {
+fn apply_edits_the_file_and_reports_its_new_size() {
     let fixture = Fixture::with("a.facts", LIST);
     let ops = "+ 20270131 Wifi password is `a$b`\n= 12 Garage door fixed.\n! 45\n- 31\n";
     let output = fixture.apply(&["a.facts", TODAY[0], TODAY[1]], ops).ok();
-    assert_eq!(
-        before_size(&output, "file now has 3 items, "),
-        "+46 expires 20270131, 1 line: Wifi password is `a$b`\n\
-         =12 text now 1 line: Garage door fixed.\n\
-         !45 used 20261222: Dishwasher leaks\n\
-         -31 deleted: Deck rebuild on hold\n"
-    );
     let (comment, items) = fixture
         .read("a.facts")
         .split_once('\n')
@@ -141,36 +125,32 @@ fn apply_edits_the_file_and_reports_each_edit() {
          45 20261222 20270105 Dishwasher leaks\n\
          46 20261222 20270131 Wifi password is `a$b`\n"
     );
+    let chars = items.chars().count();
+    assert_eq!(
+        output,
+        format!("file now has 3 items, {chars} characters\n")
+    );
 }
 
 #[test]
 fn apply_says_which_date_it_assumed() {
-    let fixture = Fixture::with("a.facts", LIST);
-    let output = fixture.apply(&["a.facts"], "! 12\n").ok();
-    assert_eq!(
-        before_size(&output, "file now has 3 items"),
-        "!12 used 20261223: Garage door sticks in the cold....\n\
-         today taken as 20261223, the date in UTC; pass --today if the user's date is different\n"
-    );
-    let output = fixture.apply(&["a.facts"], "= 31 20261222\n").ok();
-    assert_eq!(
-        before_size(&output, "file now has 3 items"),
-        "=31 now expired 20261222: Deck rebuild on hold\n\
-         today taken as 20261223, the date in UTC; pass --today if the user's date is different\n"
-    );
-    for ops in ["= 31 00000000 On hold\n", "- 12\n"] {
-        let output = fixture.apply(&["a.facts"], ops).ok();
-        assert!(!output.contains("today"), "no use of the date: {output}");
-    }
-
     let mut fixture = Fixture::with("a.facts", LIST);
-    fixture.zone = "America/Los_Angeles";
-    let output = fixture.apply(&["a.facts"], "! 45\n").ok();
-    assert_eq!(
-        before_size(&output, "file now has 3 items"),
-        "!45 used 20261222: Dishwasher leaks\n\
-         today taken as 20261222, the date in America/Los_Angeles; pass --today if the user's date is different\n"
-    );
+    for (zone, date) in [("UTC", "20261223"), ("America/Los_Angeles", "20261222")] {
+        fixture.zone = zone;
+        for ops in ["! 12\n", "= 31 On hold\n"] {
+            let output = fixture.apply(&["a.facts"], ops).ok();
+            let (assumed, size) = output.split_once('\n').unwrap();
+            assert_eq!(
+                assumed,
+                format!(
+                    "today taken as {date}, the date in {zone}; pass --today if the user's date is different"
+                )
+            );
+            assert!(size.starts_with("file now has 3 items, "), "{size}");
+            assert_eq!(size.lines().count(), 1, "{size}");
+        }
+        assert!(fixture.read("a.facts").contains(&format!("\n12 {date} ")));
+    }
 }
 
 #[test]
@@ -237,10 +217,7 @@ fn apply_edits_the_named_block() {
     let output = fixture
         .apply(&["a.md", "--block", "car", TODAY[0], TODAY[1]], "+ x\n")
         .ok();
-    assert_eq!(
-        before_size(&output, "block car now has 1 item, 13 "),
-        "+1 1 line: x\n"
-    );
+    assert_eq!(output, "block car now has 1 item, 13 characters\n");
     assert!(fixture.read("a.md").starts_with(&text[..text.len() - 4]));
 
     assert_eq!(
@@ -437,7 +414,7 @@ fn a_slug_path_is_found_through_the_manifest() {
 
     fixture.write("repo/kb/b.facts", LIST);
     let output = fixture.apply(&["home:kb/b.facts"], "- 12\n").ok();
-    assert!(output.starts_with("-12 deleted"), "{output}");
+    assert!(output.contains("file now has 2 items"), "{output}");
     assert!(!fixture.read("repo/kb/b.facts").contains("Garage"));
 
     let error = fixture.apply(&["work:kb/b.facts"], "- 12\n").failed();
@@ -448,10 +425,16 @@ fn a_slug_path_is_found_through_the_manifest() {
 fn help_explains_the_format_and_the_edits() {
     let fixture = Fixture::new();
     let format = fixture.facts(&["--help"]).ok();
-    assert!(format.contains("// facts v1. Next ID: 46\n12 20261222 "));
+    let list = format
+        .split_once("A list looks like this:\n\n")
+        .and_then(|(_, rest)| rest.split_once("\n\n"))
+        .map(|(list, _)| format!("{list}\n"))
+        .unwrap();
+    assert_eq!(graf_facts::Facts::parse(&list).unwrap().render(), list);
     let edits = fixture.facts(&["apply", "--help"]).ok();
-    assert!(edits.contains("\n+ EXPIRY TEXT        add an item with an expiry\n"));
-    assert!(edits.contains("<<'EOF'\n+ "));
+    assert!(edits.contains(graf_facts::EDIT_SYNTAX));
+    assert!(edits.contains(graf_facts::EDIT_EXAMPLE));
+    assert!(edits.contains("<<'EOF'\n! 1 2\nEOF"));
 }
 
 #[test]

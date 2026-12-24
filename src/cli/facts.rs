@@ -10,21 +10,15 @@ use graf::clock::Clock;
 use graf::identity::DocRef;
 use graf::manifest::AppManifest;
 use graf_facts::file::{self, Applied, Checked, FileError, Place};
-use graf_facts::{EDIT_SYNTAX, Facts, Item, format_date, summarize};
+use graf_facts::{EDIT_EXAMPLE, EDIT_SYNTAX, Facts, Item, format_date};
 
 const FORMAT_HELP: &str = "\
 A list looks like this:
 
-// facts v1. Next ID: 46
+// facts v1. Each item: ID, last-used date, optional expiry date, text. Continuation lines start with space. Next ID: 46.
 12 20261222 Garage door fixed on Dec 20.
  - it was the capacitor
 45 20261222 20270131 Dishwasher leaks on the long cycle
-
-Each item is an ID, the date it was last used, an optional expiry date (good
-through that day, then review), and text. Dates are YYYYMMDD. Lines starting
-with a space continue the item above; that one space is not part of the text.
-Order means nothing. The tool writes the opening comment, which holds the
-version of the format and the ID counter.
 
 A bare file, by convention with the extension .facts, is one list. A .md or
 .markdown file holds lists in fenced blocks labelled facts, which start at the
@@ -125,6 +119,7 @@ fn apply_help() -> String {
 Edits, read from stdin:
 
 {EDIT_SYNTAX}
+{EDIT_EXAMPLE}
 If any edit is faulty, nothing is changed and every fault is reported.
 
 If you are an agent, pass --today with the user's local date. The default comes
@@ -132,14 +127,8 @@ from this machine's clock and time zone, which can be wrong for the user.
 
 Example (the quotes in <<'EOF' keep $ and ` in the text as they are):
 
-graf facts apply home.facts --today 2026-12-22 <<'EOF'
-+ 20270131 Dishwasher leaks on the long cycle
-= 12 Garage door fixed on Dec 20.
- - it was the capacitor
- - spare is in the garage cabinet
-= 31 20270401
-! 7 18
-- 40
+graf facts apply home.facts --today 2026-12-26 <<'EOF'
+! 1 2
 EOF"
     )
 }
@@ -188,10 +177,8 @@ fn apply(args: ApplyArgs) -> Result<String> {
     };
 
     let applied = file::apply(&path, args.list.block.as_deref(), &ops, today)?;
-    let mut lines: Vec<String> = applied.changes.iter().map(ToString::to_string).collect();
-    if let Some(zone) = assumed_zone
-        && applied.changes.iter().any(|change| change.uses_today())
-    {
+    let mut lines = Vec::new();
+    if let Some(zone) = assumed_zone {
         lines.push(format!(
             "today taken as {}, the date in {zone}; pass --today if the user's date is different",
             format_date(today)
@@ -333,6 +320,29 @@ fn check_lines(facts: &Facts, target: Option<usize>, today: NaiveDate) -> Vec<St
     lines
 }
 
+/// The first line's first 8 words, at most 60 characters in all, ending in
+/// `...` if anything was left out.
+fn summarize(text: &str) -> String {
+    const WORDS: usize = 8;
+    const CHARS: usize = 60;
+    const MARK: &str = "...";
+
+    let (first_line, more_lines) = match text.split_once('\n') {
+        Some((first, _)) => (first, true),
+        None => (text, false),
+    };
+    let mut words = first_line.split_whitespace();
+    let start = words.by_ref().take(WORDS).collect::<Vec<_>>().join(" ");
+    let complete = !more_lines && words.next().is_none();
+    let length = start.chars().count();
+    if complete && length <= CHARS {
+        return start;
+    }
+    let room = CHARS - MARK.len();
+    let kept: String = start.chars().take(room).collect();
+    format!("{}{MARK}", kept.trim_end())
+}
+
 fn block_label(place: &Place) -> String {
     match place {
         Place::Block { name: None, line } => format!("block on line {line}"),
@@ -375,5 +385,21 @@ pub(super) fn resolve_path(file: &str) -> Result<PathBuf> {
             Ok(repo.path.join(path))
         }
         DocRef::Uri(_) => bail!("graf:// URIs are not supported here; use a path or slug:path"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summaries_are_short_and_marked() {
+        assert_eq!(summarize("one two"), "one two");
+        assert_eq!(summarize("1 2 3 4 5 6 7 8"), "1 2 3 4 5 6 7 8");
+        assert_eq!(summarize("1 2 3 4 5 6 7 8 9"), "1 2 3 4 5 6 7 8...");
+        assert_eq!(summarize("one\ntwo"), "one...");
+        assert_eq!(summarize(&"é".repeat(60)), "é".repeat(60));
+        let cut = summarize(&"é".repeat(61));
+        assert_eq!(cut, format!("{}...", "é".repeat(57)));
     }
 }

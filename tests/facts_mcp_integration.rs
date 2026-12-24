@@ -102,7 +102,11 @@ fn the_server_describes_both_tools() {
     let tool = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
     let apply = tool("graf_facts_apply");
     let description = apply["description"].as_str().unwrap();
-    assert!(description.contains("\n+ EXPIRY TEXT        add an item with an expiry\n"));
+    assert!(description.ends_with(&format!(
+        "\n\n{}\n{}",
+        graf_facts::EDIT_SYNTAX,
+        graf_facts::EDIT_EXAMPLE
+    )));
     assert_eq!(
         apply["inputSchema"]["required"],
         json!(["file", "ops", "today"])
@@ -112,7 +116,7 @@ fn the_server_describes_both_tools() {
 }
 
 #[test]
-fn apply_returns_one_line_per_edit_and_the_size() {
+fn apply_returns_one_line_with_the_new_size() {
     let fixture = Fixture::with("a.facts", LIST);
     let ops = "+ 20270131 Costs $5 with `cp`\n more\n! 12\n- 45";
     let lines = fixture
@@ -121,21 +125,9 @@ fn apply_returns_one_line_per_edit_and_the_size() {
             json!({"file": "~/a.facts", "ops": ops, "today": TODAY}),
         )
         .unwrap();
-    assert_eq!(
-        lines[..3],
-        [
-            "+46 expires 20270131, 2 lines: Costs $5 with `cp`...",
-            "!12 used 20261222: Garage door sticks in the cold.",
-            "-45 deleted: Dishwasher leaks",
-        ]
-    );
     let written = fixture.read("a.facts");
     let chars = written.split_once('\n').unwrap().1.chars().count();
-    assert_eq!(
-        lines[3],
-        format!("file now has 3 items, {chars} characters")
-    );
-    assert_eq!(lines.len(), 4);
+    assert_eq!(lines, [format!("file now has 3 items, {chars} characters")]);
     assert!(
         fixture
             .read("a.facts")
@@ -168,7 +160,7 @@ fn a_slug_path_is_accepted() {
 
     let arguments = json!({"file": "home:kb/b.facts", "ops": "- 12", "today": TODAY});
     let lines = fixture.call("graf_facts_apply", arguments).unwrap();
-    assert!(lines[0].starts_with("-12 deleted"), "{lines:?}");
+    assert!(lines[0].starts_with("file now has 2 items, "), "{lines:?}");
     assert!(!fixture.read("repo/kb/b.facts").contains("Garage"));
 }
 
@@ -295,8 +287,7 @@ fn a_block_is_chosen_by_name() {
     let error = outcomes[0].as_ref().unwrap_err();
     assert!(error.contains("house") && error.contains("car"), "{error}");
     let applied = outcomes[1].as_ref().unwrap();
-    assert_eq!(applied[0], "+1 1 line: Tires are at the dealer");
-    assert!(applied[1].starts_with("block car now has 1 item, "));
+    assert_eq!(applied, &["block car now has 1 item, 35 characters"]);
     let every = outcomes[2].as_ref().unwrap();
     assert_eq!(
         (every[0].as_str(), every[3].as_str()),

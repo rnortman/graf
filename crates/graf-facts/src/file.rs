@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 
-use crate::edit::Change;
 use crate::format::{Facts, LineError};
 use crate::markdown::{Block, ChooseError, Document};
 
@@ -115,9 +114,6 @@ pub struct Applied {
     pub place: Place,
     /// The list as it is now.
     pub facts: Facts,
-    /// What the batch did, in batch order. An item that was both replaced and
-    /// marked as used has two entries.
-    pub changes: Vec<Change>,
 }
 
 /// Reads one list. `block` names the block in a markdown file, and is needed
@@ -160,29 +156,25 @@ pub fn apply(
     ops: &str,
     today: NaiveDate,
 ) -> Result<Applied, FileError> {
-    let (place, facts, changes) = rewrite(path, block, |facts| {
+    let (place, facts) = rewrite(path, block, |facts| {
         facts.apply(ops, today).map_err(FileError::Rejected)
     })?;
-    Ok(Applied {
-        place,
-        facts,
-        changes,
-    })
+    Ok(Applied { place, facts })
 }
 
 /// Renumbers one list and returns it. See [`Facts::renumber`].
 pub fn renumber(path: &Path, block: Option<&str>) -> Result<Facts, FileError> {
-    let (_, facts, ()) = rewrite(path, block, |facts| Ok((facts.renumber(), ())))?;
+    let (_, facts) = rewrite(path, block, |facts| Ok(facts.renumber()))?;
     Ok(facts)
 }
 
 /// Replaces one list by what `edit` makes of it, holding a lock from before
 /// the read until after the write.
-fn rewrite<T>(
+fn rewrite(
     path: &Path,
     block: Option<&str>,
-    edit: impl FnOnce(&Facts) -> Result<(Facts, T), FileError>,
-) -> Result<(Place, Facts, T), FileError> {
+    edit: impl FnOnce(&Facts) -> Result<Facts, FileError>,
+) -> Result<(Place, Facts), FileError> {
     let target = resolve(path)?;
     let dir = target
         .parent()
@@ -204,7 +196,7 @@ fn rewrite<T>(
     let source = Source::read(target.clone())?;
     let container = source.container()?;
     let (chosen, old) = container.choose(block)?;
-    let (new, extra) = edit(&old)?;
+    let new = edit(&old)?;
     let text = container.replace(chosen, &new);
 
     let written = Container::new(source.markdown, &text)
@@ -226,7 +218,7 @@ fn rewrite<T>(
     replace_file(&target, &original, dir, &text)?;
     drop(lock);
     let place = chosen.map_or(Place::File, Place::block);
-    Ok((place, new, extra))
+    Ok((place, new))
 }
 
 /// Replaces `target`, which is open as `original`, atomically by a new file
@@ -446,8 +438,8 @@ mod tests {
         let (dir, path) = file("home.facts", LIST);
         let applied = apply(&path, None, "+ c\n- 1\n", today()).unwrap();
         assert_eq!(applied.place.to_string(), "file");
-        let changes: Vec<String> = applied.changes.iter().map(ToString::to_string).collect();
-        assert_eq!(changes, ["+3 1 line: c", "-1 deleted: a"]);
+        let ids: Vec<u32> = applied.facts.items().iter().map(|item| item.id).collect();
+        assert_eq!(ids, [2, 3]);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             applied.facts.render(),
@@ -462,7 +454,7 @@ mod tests {
         let (_dir, path) = file("new", "");
         assert_eq!(read(&path, None).unwrap(), Facts::default());
         let applied = apply(&path, None, "+ first\n", today()).unwrap();
-        assert_eq!(applied.changes[0].id, 1);
+        assert_eq!(applied.facts.items()[0].id, 1);
     }
 
     #[test]
@@ -675,7 +667,7 @@ mod tests {
             rewrite(&path, None, |old| {
                 let mut new = old.clone();
                 new.next_id = 1;
-                Ok((new, ()))
+                Ok(new)
             })
         });
         assert!(result.is_err());
