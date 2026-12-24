@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-24
+
 ### Added
 
 - **Facts lists** — a compact format for short, dated facts that an AI
@@ -37,6 +39,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     the user's local date, because the server's time zone can be wrong.
   - Avoid running `graf fix` or a task command on a document at the same moment
     as a facts edit to it: one of the two changes can be lost.
+- `graf lint` reports a recurrence rule that cannot be parsed. Such a rule used
+  to pass and silently produce no occurrences.
+- `graf manifest check` validates the `refs` in each repo's config. A ref to an
+  ID that is not in the manifest and a duplicate slug or ID are errors; a slug
+  that the manifest binds to a different ID is a warning.
 
 ### Changed
 
@@ -54,9 +61,16 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The `migrate_completed_date` tool now rejects a date key that is present
   but empty or null, instead of treating it as absent.
 - `graf lint` accepts a `.facts` file without a `.md` file beside it.
+- With `--horizon N`, `graf todo` shows only the done and cancelled items
+  completed within the last N days. It used to show all of them, however old.
 
 ### Fixed
 
+- `graf todo` reports standing lint errors on every query, not only on the first
+  one after a file changed. Files that cannot be parsed at all are still
+  reported only once; `graf lint` always finds them.
+- `graf lint` no longer objects to the recurrence rule that a finished recurring
+  series keeps.
 - Changed files with spaces, quotes or non-ASCII characters in their names are
   now recognised by `graf lint --changed` and by the cache behind task queries.
   Their names were misread before.
