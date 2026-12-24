@@ -408,7 +408,7 @@ pub(crate) fn check_text_start(text: &str) -> Result<(), String> {
 }
 
 /// A real date written as YYYYMMDD.
-pub(crate) fn parse_date(token: &str) -> Option<NaiveDate> {
+pub fn parse_date(token: &str) -> Option<NaiveDate> {
     if !is_eight_digits(token) {
         return None;
     }

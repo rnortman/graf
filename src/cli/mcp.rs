@@ -1126,7 +1126,7 @@ Edit a facts list, which is a bare file (.facts) or a ```facts block in a \
 markdown file, by item ID and all or nothing; to start one, create an empty \
 file or put an empty ```facts block in a markdown file.
 
-Edits, for `ops`:
+`ops`:
 
 {EDIT_SYNTAX}
 {EDIT_EXAMPLE}"

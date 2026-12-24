@@ -103,7 +103,7 @@ fn the_server_describes_both_tools() {
     let apply = tool("graf_facts_apply");
     let description = apply["description"].as_str().unwrap();
     assert!(description.ends_with(&format!(
-        "\n\n{}\n{}",
+        "\n\n`ops`:\n\n{}\n{}",
         graf_facts::EDIT_SYNTAX,
         graf_facts::EDIT_EXAMPLE
     )));

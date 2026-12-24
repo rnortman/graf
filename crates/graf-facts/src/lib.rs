@@ -11,4 +11,4 @@ pub mod format;
 pub mod markdown;
 
 pub use edit::{EDIT_EXAMPLE, EDIT_SYNTAX};
-pub use format::{Facts, Item, LineError, format_date};
+pub use format::{Facts, Item, LineError, format_date, parse_date};

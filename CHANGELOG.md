@@ -19,6 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     which would otherwise end up in the text unnoticed. The answer to a batch
     that was applied is only the list's new size; `graf facts list` shows the
     items, with the IDs of new ones.
+    `graf facts apply --help` shows every kind of edit in one
+    example, with the list before it and the items after it.
   - The same command marks the items that were used, with `! ID...`. Rewording
     an item does not change its last-used date, so
     `graf facts list --unused-for 30` shows what nobody has relied on for a

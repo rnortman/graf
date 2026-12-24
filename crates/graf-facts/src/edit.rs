@@ -25,7 +25,7 @@ An ID can be in a ! line and also in one = or - line.
 IDs and \"Next ID\" are kept by the tool.
 ";
 
-/// A batch in [`EDIT_SYNTAX`], with a list before and after it.
+/// A batch in [`EDIT_SYNTAX`], with a list before it and its items after it.
 pub const EDIT_EXAMPLE: &str = "\
 Before:
 
@@ -49,7 +49,6 @@ Edits on 2026-12-26:
 
 After:
 
-// facts v1. Each item: ID, last-used date, optional expiry date, text. Continuation lines start with space. Next ID: 7.
 1 20261226 Garage door fixed on Dec 20
 2 20261226 Guest wifi password is in the hall drawer
 3 20261018 20270401 Plumber is Sam
@@ -672,7 +671,9 @@ Nothing should be booked before the damp is looked at.";
         let list = Facts::parse(before).unwrap();
         assert_eq!(list.render(), before);
         let edited = list.apply(ops, date.parse().unwrap()).unwrap();
-        assert_eq!(edited.render(), after);
+        let rendered = edited.render();
+        let (_, items) = rendered.split_once('\n').unwrap();
+        assert_eq!(items, after);
     }
 
     #[test]
